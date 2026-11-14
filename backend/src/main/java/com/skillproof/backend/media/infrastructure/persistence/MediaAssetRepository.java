@@ -30,4 +30,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
   long countBySubmissionId(UUID submissionId);
 
   long countByLibraryResourceId(UUID libraryResourceId);
+
+  java.util.List<MediaAssetEntity> findByScopeAndQuestionRevisionIdOrderByCreatedAtDesc(
+      String scope, java.util.UUID revision);
 }

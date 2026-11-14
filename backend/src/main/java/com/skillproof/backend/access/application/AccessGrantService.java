@@ -20,6 +20,23 @@ public class AccessGrantService implements PaymentEntitlementWriter {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.operations.contract.ActivityJournal journal;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  private boolean canManage(UUID actor, UUID org, ProductType type, UUID product) {
+    if (type == ProductType.COMMUNITY) return false;
+    UUID root =
+        type == ProductType.RESOURCE
+            ? product
+            : featureDb.queryForObject(
+                "select course_id from course_version where id=?", UUID.class, product);
+    return scoped.allowed(
+        actor, org, "ACCESS_MANAGE", type == ProductType.RESOURCE ? "LIBRARY" : "COURSE", root);
+  }
+
   private final AccessGrantRepository grants;
   private final ProductOfferQuery offers;
   private final OrganizationAuthorityQuery authorities;
@@ -48,9 +65,8 @@ public class AccessGrantService implements PaymentEntitlementWriter {
       UUID product,
       Instant expiresAt) {
     organizations.requireApprovedForUpdate(organization);
-    if (!authorities.hasAuthority(organization, actor, "MANAGE_CONTENT")) {
-      throw new AccessDeniedException("Content authority required");
-    }
+    if (!canManage(actor, organization, type, product))
+      throw new AccessDeniedException("Access authority required");
     var offer = offers.offer(type, product);
     if (!organization.equals(offer.organizationId()) || !offer.available()) {
       throw new BadRequestException(
@@ -118,13 +134,13 @@ public class AccessGrantService implements PaymentEntitlementWriter {
   @Transactional
   public void revoke(UUID actor, UUID organization, UUID id) {
     organizations.requireApprovedForUpdate(organization);
-    if (!authorities.hasAuthority(organization, actor, "MANAGE_CONTENT")) {
-      throw new AccessDeniedException("Content authority required");
-    }
+
     var g =
         grants
             .lock(id)
             .orElseThrow(() -> new NotFoundException("GRANT_NOT_FOUND", "Grant not found"));
+    if (!canManage(actor, organization, ProductType.valueOf(g.getProductType()), g.getProductId()))
+      throw new AccessDeniedException("Access authority required");
     var offer = offers.offer(ProductType.valueOf(g.getProductType()), g.getProductId());
     if (!"ORGANIZATION".equals(g.getSource()) || !organization.equals(offer.organizationId())) {
       throw new AccessDeniedException("Organization grant required");

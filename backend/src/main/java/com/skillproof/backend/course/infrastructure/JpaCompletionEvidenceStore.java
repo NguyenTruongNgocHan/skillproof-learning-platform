@@ -16,7 +16,6 @@ public class JpaCompletionEvidenceStore implements CompletionEvidenceStore {
 
   private final CourseEnrollmentRepository enrollments;
   private final CourseResourceContextRepository resources;
-  private final ResourceProgressJpaRepository progress;
   private final CompletionPolicyJpaRepository policies;
   private final CompletionEvaluationJpaRepository evaluations;
   private final ObjectMapper json;
@@ -24,13 +23,11 @@ public class JpaCompletionEvidenceStore implements CompletionEvidenceStore {
   public JpaCompletionEvidenceStore(
       CourseEnrollmentRepository enrollments,
       CourseResourceContextRepository resources,
-      ResourceProgressJpaRepository progress,
       CompletionPolicyJpaRepository policies,
       CompletionEvaluationJpaRepository evaluations,
       ObjectMapper json) {
     this.enrollments = enrollments;
     this.resources = resources;
-    this.progress = progress;
     this.policies = policies;
     this.evaluations = evaluations;
     this.json = json;
@@ -53,13 +50,15 @@ public class JpaCompletionEvidenceStore implements CompletionEvidenceStore {
   }
 
   @Override
-  public long resourceCount(UUID versionId) {
-    return resources.countByVersionId(versionId);
+  public long resourceCount(UUID versionId, boolean requireAllResources) {
+    return resources.countForCompletionByVersionId(versionId, requireAllResources);
   }
 
   @Override
-  public long completedResourceCount(UUID enrollmentId) {
-    return progress.countByEnrollmentId(enrollmentId);
+  public long completedResourceCount(
+      UUID enrollmentId, UUID versionId, boolean requireAllResources) {
+    return resources.countCompletedForCompletionByVersionId(
+        enrollmentId, versionId, requireAllResources);
   }
 
   @Override

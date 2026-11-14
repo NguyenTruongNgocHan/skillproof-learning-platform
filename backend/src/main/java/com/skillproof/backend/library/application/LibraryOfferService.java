@@ -27,15 +27,24 @@ public class LibraryOfferService
             .findById(id)
             .orElseThrow(
                 () -> new NotFoundException("LIBRARY_RESOURCE_NOT_FOUND", "Resource not found"));
+    var org =
+        r.getOrganizationId() == null
+            ? java.util.Optional
+                .<com.skillproof.backend.organization.contract.OrganizationPublicQuery
+                        .OrganizationView>
+                    empty()
+            : organizations.find(r.getOrganizationId());
+    boolean approved = r.getOrganizationId() == null || org.map(o -> o.approved()).orElse(false);
+    boolean serving =
+        r.getOrganizationId() == null
+            || org.map(o -> !"SUSPENDED".equals(o.status())).orElse(false);
     return new ProductOfferQuery.Offer(
         ProductType.RESOURCE,
         id,
         r.getOrganizationId(),
         r.getTitle(),
         r.getPriceVnd(),
-        "PUBLIC".equals(r.getAccessMode()),
-        "PUBLISHED".equals(r.getStatus())
-            && (r.getOrganizationId() == null
-                || organizations.find(r.getOrganizationId()).map(o -> o.approved()).orElse(false)));
+        "PUBLIC".equals(r.getAccessMode()) && approved,
+        "PUBLISHED".equals(r.getStatus()) && serving);
   }
 }

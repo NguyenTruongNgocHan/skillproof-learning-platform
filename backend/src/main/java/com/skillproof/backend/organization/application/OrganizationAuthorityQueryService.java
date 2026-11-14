@@ -9,6 +9,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class OrganizationAuthorityQueryService implements OrganizationAuthorityQuery {
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   private final OrganizationRepository organizations;
   private final IdentityAccessQuery identities;
 
@@ -25,6 +28,17 @@ public class OrganizationAuthorityQueryService implements OrganizationAuthorityQ
 
   @Override
   public boolean hasAuthority(UUID organizationId, UUID actorId, String authority) {
+    String action =
+        switch (authority) {
+          case "MANAGE_CONTENT" -> "COURSE_EDIT";
+          case "MANAGE_PRICING" -> "PRICING_MANAGE";
+          case "ISSUE_CERTIFICATES" -> "CERTIFICATE_ISSUE";
+          case "GRADE_ASSIGNMENTS" -> "ASSIGNMENT_GRADE";
+          case "VIEW_ANALYTICS" -> "VIEW_ANALYTICS";
+          default -> null;
+        };
+    if (action != null && scoped != null)
+      return scoped.allowed(actorId, organizationId, action, "ORGANIZATION", null);
     return identities.isActiveOrganizer(actorId)
         && organizations.hasGrant(organizationId, actorId, authority);
   }

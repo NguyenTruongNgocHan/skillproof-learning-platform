@@ -22,7 +22,20 @@ public class CourseCatalogService {
   private final com.skillproof.backend.course.infrastructure.persistence.LessonRepository lessons;
   private final CourseJpaRepository courses;
   private final CourseContextRepository versions;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<
+          com.skillproof.backend.access.contract.AccessPolicyQuery>
+      accessPolicies;
+
   private final CourseOfferService offers;
+
+  public boolean discoverable(UUID version) {
+    var offer = offers.offer(ProductType.COURSE, version);
+    String mode =
+        accessPolicies == null ? null : accessPolicies.getObject().mode("COURSE", version);
+    return offer.available() && offer.purchasable() && !"INVITE_ONLY".equals(mode);
+  }
 
   public CourseCatalogService(
       CourseJpaRepository courses,
@@ -65,7 +78,7 @@ public class CourseCatalogService {
         version.getPublishedTitle(),
         version.getPublishedSummary(),
         offers.offer(ProductType.COURSE, version.getId()).priceVnd(),
-        offers.offer(ProductType.CERTIFICATION, version.getId()).priceVnd(),
+        0, // Certificate issuance is bundled with course access.
         certifications.offeringForVersion(version.getId()).map(o -> o.programId()).orElse(null),
         version.getDomainTag(),
         version.getDifficulty(),
@@ -96,7 +109,7 @@ public class CourseCatalogService {
                         .filter(
                             v -> {
                               var offer = offers.offer(ProductType.COURSE, v.getId());
-                              return offer.available() && offer.purchasable();
+                              return discoverable(v.getId());
                             })
                         .map(v -> summary(course, v)))
             .filter(
@@ -120,7 +133,7 @@ public class CourseCatalogService {
                     .filter(
                         v -> {
                           var offer = offers.offer(ProductType.COURSE, v.getId());
-                          return offer.available() && offer.purchasable();
+                          return discoverable(v.getId());
                         })
                     .map(v -> summary(c, v)))
         .skip((long) Math.max(0, page) * Math.min(100, Math.max(1, size)))
@@ -140,7 +153,7 @@ public class CourseCatalogService {
             .orElseThrow(
                 () -> new NotFoundException("COURSE_NOT_FOUND", "Published course not found"));
     var offer = offers.offer(ProductType.COURSE, version.getId());
-    if (!offer.available() || !offer.purchasable()) {
+    if (!discoverable(version.getId())) {
       throw new NotFoundException("COURSE_NOT_FOUND", "Published course not found");
     }
     return summary(course, version);

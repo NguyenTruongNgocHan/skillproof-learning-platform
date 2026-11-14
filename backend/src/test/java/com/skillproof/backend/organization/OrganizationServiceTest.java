@@ -1,13 +1,21 @@
 package com.skillproof.backend.organization;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.skillproof.backend.common.exception.BadRequestException;
 import com.skillproof.backend.common.exception.ConflictException;
@@ -15,13 +23,6 @@ import com.skillproof.backend.identity.contract.IdentityAccessQuery;
 import com.skillproof.backend.organization.application.OrganizationService;
 import com.skillproof.backend.organization.domain.Organization;
 import com.skillproof.backend.organization.infrastructure.OrganizationRepository;
-import java.time.Instant;
-import java.util.Optional;
-import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.test.util.ReflectionTestUtils;
 
 class OrganizationServiceTest {
 
@@ -315,5 +316,23 @@ class OrganizationServiceTest {
 
   private IdentityAccessQuery.Account account(UUID id, String email, String role, boolean active) {
     return new IdentityAccessQuery.Account(id, email, role, active ? "ACTIVE" : "INACTIVE");
+  }
+
+  @Test
+  void delegatedMemberManagerCannotGrantItselfNewAuthority() {
+    when(users.find(other))
+        .thenReturn(Optional.of(account(other, "delegate@example.org", "ORGANIZER", true)));
+    when(repository.hasGrant(orgId, other, "MANAGE_MEMBERS")).thenReturn(true);
+    assertThrows(
+        AccessDeniedException.class,
+        () ->
+            service.setGrant(
+                orgId,
+                other,
+                other,
+                new OrganizationService.Grant(
+                    OrganizationService.Authority.ISSUE_CERTIFICATES, true)));
+    verify(repository, never())
+        .grant(any(), any(), any(), any(), anyBoolean(), any());
   }
 }

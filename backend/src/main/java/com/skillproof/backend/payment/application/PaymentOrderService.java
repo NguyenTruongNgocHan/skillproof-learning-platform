@@ -21,6 +21,11 @@ public class PaymentOrderService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.analytics.contract.MarketingJournal marketing;
 
+  @org.springframework.beans.factory.annotation.Autowired private VoucherService vouchers;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.access.contract.PaymentEntitlementWriter paymentEntitlements;
+
   private final com.skillproof.backend.course.contract.CoursePlanQuery courses;
   private final com.skillproof.backend.access.contract.AccessEntitlementQuery entitlements;
   @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
@@ -28,6 +33,8 @@ public class PaymentOrderService {
   private final IdentityAccessQuery identities;
   private final ProductOfferQuery offers;
   private final PaymentGateway gateway;
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.payment.infrastructure.zalopay.ZaloPayClient zaloPay;
 
   public PaymentOrderService(
       PaymentOrderRepository orders,
@@ -49,6 +56,14 @@ public class PaymentOrderService {
 
   @Transactional
   public Checkout create(UUID learner, ProductType type, UUID product, String key, String ip) {
+    return create(learner, type, product, key, ip, null);
+  }
+
+  @Transactional
+  public Checkout create(
+      UUID learner, ProductType type, UUID product, String key, String ip, String voucherCode) {
+    if (type == null || product == null)
+      throw new BadRequestException("PRODUCT_REQUIRED", "Product type and ID required");
     if (!identities.isActiveLearner(learner)) {
       throw new AccessDeniedException("Active learner required");
     }
@@ -64,10 +79,11 @@ public class PaymentOrderService {
       if (!type.name().equals(order.getProductType()) || !product.equals(order.getProductId())) {
         throw new ConflictException("IDEMPOTENCY_REUSE", "Key already belongs to another product");
       }
+      vouchers.verifyReplay(order.getId(), voucherCode);
       return checkout(order, ip);
     }
     var offer = offers.offer(type, product);
-    if (type != ProductType.RESOURCE) {
+    if (type == ProductType.COURSE || type == ProductType.CERTIFICATION) {
       var item = courses.item(learner, product);
       courses
           .enrolledVersion(learner, item.courseId())
@@ -98,24 +114,47 @@ public class PaymentOrderService {
       throw new ConflictException(
           "CHECKOUT_PENDING", "Use the existing pending order before starting another checkout");
     }
+    UUID orderId = UUID.randomUUID();
+    VoucherService.Quote discount = null;
+    if (voucherCode != null && !voucherCode.isBlank())
+      discount = vouchers.reserve(learner, type, product, voucherCode, offer.priceVnd(), orderId);
+    long amount = discount == null ? offer.priceVnd() : discount.amountVnd();
     var order =
         new PaymentOrderEntity(
-            UUID.randomUUID(),
+            orderId,
             learner,
             type.name(),
             product,
             key,
-            offer.priceVnd(),
+            amount,
             "PENDING",
             null,
             now,
             now.plusSeconds(900),
             null);
     order.setOrganizationId(offer.organizationId());
-    var result = checkout(order, ip); // Fail before saving when merchant configuration is missing.
-    orders.save(order);
-    if (type != ProductType.RESOURCE)
+    if (amount == 0) {
+      order.useProvider("VOUCHER", null);
+      order.settle(
+          com.skillproof.backend.payment.domain.PaymentStatus.PAID,
+          "V" + orderId.toString().replace("-", "").substring(0, 31),
+          now);
+      orders.saveAndFlush(order);
+      paymentEntitlements.grantPayment(learner, type, product, orderId);
+      vouchers.consume(orderId);
+    } else {
+      if (zaloPay != null && zaloPay.enabled()) {
+        String reference = com.skillproof.backend.payment.infrastructure.zalopay.ZaloPayClient
+            .reference(orderId, now);
+        order.useProvider("ZALOPAY", reference);
+      }
+      orders.saveAndFlush(order);
+    }
+    var result = checkout(order, ip);
+    if (type == ProductType.COURSE || type == ProductType.CERTIFICATION) {
       marketing.conversion(learner, product, "CHECKOUT", order.getId());
+      if (amount == 0) marketing.conversion(learner, product, "PAYMENT", order.getId());
+    }
     return result;
   }
 
@@ -123,11 +162,22 @@ public class PaymentOrderService {
     order.expire(Instant.now());
     String url =
         "PENDING".equals(order.getStatus()) && order.getExpiresAt().isAfter(Instant.now())
-            ? gateway.checkout(
-                order.getId(), order.getAmountVnd(), order.getCreatedAt(), order.getExpiresAt(), ip)
+            ? checkoutUrl(order, ip)
             : null;
     return new Checkout(
         order.getId(), order.getStatus(), order.getAmountVnd(), order.getExpiresAt(), url);
+  }
+
+  private String checkoutUrl(PaymentOrderEntity order, String ip) {
+    if (!"ZALOPAY".equals(order.getProvider())) {
+      return gateway.checkout(order.getId(), order.getAmountVnd(), order.getCreatedAt(),
+          order.getExpiresAt(), ip);
+    }
+    if (order.getCheckoutUrl() == null) {
+      order.setCheckoutUrl(zaloPay.create(order.getProviderReference(), order.getLearnerId(),
+          order.getAmountVnd(), order.getCreatedAt()));
+    }
+    return order.getCheckoutUrl();
   }
 
   @Transactional(readOnly = true)

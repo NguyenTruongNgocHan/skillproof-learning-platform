@@ -56,6 +56,28 @@ public class PaymentOrderEntity {
   @Column(name = "settled_at", nullable = true)
   private Instant settledAt;
 
+  @Column(name = "provider", nullable = false, length = 16)
+  private String provider = "VNPAY";
+
+  @Column(name = "provider_reference", length = 40)
+  private String providerReference;
+
+  @Column(name = "checkout_url", columnDefinition = "text")
+  private String checkoutUrl;
+
+  public String getProvider() { return provider; }
+
+  public String getProviderReference() { return providerReference; }
+
+  public String getCheckoutUrl() { return checkoutUrl; }
+
+  public void useProvider(String provider, String reference) {
+    this.provider = provider;
+    this.providerReference = reference;
+  }
+
+  public void setCheckoutUrl(String value) { checkoutUrl = value; }
+
   protected PaymentOrderEntity() {}
 
   public PaymentOrderEntity(

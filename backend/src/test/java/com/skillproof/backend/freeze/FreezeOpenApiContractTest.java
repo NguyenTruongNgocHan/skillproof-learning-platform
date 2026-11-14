@@ -13,10 +13,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.ObjectMapper;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+    named = "POSTGRES_IT_ENABLED",
+    matches = "true")
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {"springdoc.api-docs.enabled=true"})
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "postgres-test"})
 @Import(IdentityTestMailConfig.class)
 class FreezeOpenApiContractTest {
   @Value("${local.server.port}")

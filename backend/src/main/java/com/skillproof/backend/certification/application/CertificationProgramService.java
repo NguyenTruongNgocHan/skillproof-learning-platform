@@ -19,6 +19,18 @@ public class CertificationProgramService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.organization.contract.IssuerAuthorizationQuery issuers;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate db;
+
+  private boolean permitted(UUID actor, UUID org, UUID version) {
+    UUID course =
+        db.queryForObject("select course_id from course_version where id=?", UUID.class, version);
+    return scoped.allowed(actor, org, "CERTIFICATE_ISSUE", "COURSE", course);
+  }
+
   private static final String ISSUE_CERTIFICATES = "ISSUE_CERTIFICATES";
   private final CertificationProgramRepository programRepository;
   private final OrganizationAuthorityQuery organizationAuthorityQuery;
@@ -39,7 +51,8 @@ public class CertificationProgramService {
   @Transactional
   public CertificationProgram createProgram(
       UUID actorId, UUID organizationId, UUID courseVersionId, String name) {
-    requireCertificateAuthority(organizationId, actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(actorId, organizationId, courseVersionId));
     issuers.authorization(organizationId, courseVersionId);
 
     var context = certificationContextQuery.requireCertificationContext(courseVersionId);
@@ -68,15 +81,19 @@ public class CertificationProgramService {
 
   @Transactional(readOnly = true)
   public List<CertificationProgram> listPrograms(UUID actorId, UUID organizationId) {
-    requireCertificateAuthority(organizationId, actorId);
-    return programRepository.findByOrganizationId(organizationId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        organizationAuthorityQuery.activeMember(organizationId, actorId));
+    return programRepository.findByOrganizationId(organizationId).stream()
+        .filter(p -> permitted(actorId, organizationId, p.courseVersionId()))
+        .toList();
   }
 
   @Transactional(readOnly = true)
   public Page<EnrollmentLookupQuery.EnrollmentSummary> searchEnrollments(
       UUID actorId, UUID programId, String query, int page, int size) {
     CertificationProgram program = requireProgram(programId);
-    requireCertificateAuthority(program.organizationId(), actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(actorId, program.organizationId(), program.courseVersionId()));
     return enrollmentLookupQuery.search(
         program.organizationId(), program.courseVersionId(), query, page, size);
   }
@@ -84,8 +101,11 @@ public class CertificationProgramService {
   @Transactional(readOnly = true)
   public java.util.List<CertificationContextQuery.PublishedSource> sources(
       UUID actor, UUID organizationId) {
-    requireCertificateAuthority(organizationId, actor);
-    return certificationContextQuery.publishedSources(organizationId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        organizationAuthorityQuery.activeMember(organizationId, actor));
+    return certificationContextQuery.publishedSources(organizationId).stream()
+        .filter(v -> permitted(actor, organizationId, v.id()))
+        .toList();
   }
 
   @Transactional
@@ -96,7 +116,8 @@ public class CertificationProgramService {
             .orElseThrow(
                 () ->
                     new NotFoundException("CERTIFICATION_PROGRAM_NOT_FOUND", "Program not found"));
-    requireCertificateAuthority(program.organizationId(), actor);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(actor, program.organizationId(), program.courseVersionId()));
     if (program.status() == CertificationProgram.Status.RETIRED) {
       return program;
     }

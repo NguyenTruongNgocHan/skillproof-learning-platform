@@ -20,6 +20,7 @@ public class VnPayNotificationService {
   private com.skillproof.backend.analytics.contract.MarketingJournal marketing;
 
   @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
+  @org.springframework.beans.factory.annotation.Autowired private VoucherService vouchers;
   private final PaymentGateway gateway;
   private final PaymentOrderRepository orders;
   private final PaymentEntitlementWriter entitlements;
@@ -69,6 +70,7 @@ public class VnPayNotificationService {
     }
     var order = found.get();
     entityManager.refresh(order, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    if (!"VNPAY".equals(order.getProvider())) return new Acknowledgement("01", "Order not found");
     if (amount != Math.multiplyExact(order.getAmountVnd(), 100)) {
       return new Acknowledgement("04", "Invalid amount");
     }
@@ -115,8 +117,13 @@ public class VnPayNotificationService {
           ProductType.valueOf(order.getProductType()),
           order.getProductId(),
           order.getId());
-      if (!"RESOURCE".equals(order.getProductType()))
+      if ("COURSE".equals(order.getProductType()) || "CERTIFICATION".equals(order.getProductType()))
         marketing.conversion(order.getLearnerId(), order.getProductId(), "PAYMENT", order.getId());
+    }
+    if (status == PaymentStatus.PAID) {
+      vouchers.consume(order.getId());
+    } else {
+      vouchers.release(order.getId());
     }
     order.settle(status, transaction, Instant.now());
     orders.saveAndFlush(order);

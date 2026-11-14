@@ -12,9 +12,32 @@ public interface CourseResourceContextRepository extends JpaRepository<CourseRes
   @Query(
       """
       select count(resource) from CourseResourceEntity resource, CourseModuleEntity module
-      where resource.moduleId = module.id and module.versionId = :versionId and resource.requiredForCompletion = true
+      where resource.moduleId = module.id and module.versionId = :versionId
+        and resource.requiredForCompletion = true
       """)
   long countByVersionId(UUID versionId);
+
+  @Query(
+      """
+select count(resource) from CourseResourceEntity resource, CourseModuleEntity module
+where resource.moduleId = module.id and module.versionId = :versionId
+  and (:requireAll = true or resource.requiredForCompletion = true)
+""")
+  long countForCompletionByVersionId(UUID versionId, boolean requireAll);
+
+  @Query(
+      value = """
+          SELECT count(*)
+          FROM resource_progress rp
+          JOIN course_resource r ON r.id = rp.resource_id
+          JOIN course_module m ON m.id = r.module_id
+          WHERE rp.enrollment_id = :enrollmentId
+            AND m.version_id = :versionId
+            AND (:requireAll = true OR r.required_for_completion = true)
+          """,
+      nativeQuery = true)
+  long countCompletedForCompletionByVersionId(
+      UUID enrollmentId, UUID versionId, boolean requireAll);
 
   interface ResourceProjection {
 

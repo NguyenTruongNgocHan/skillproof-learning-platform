@@ -17,7 +17,8 @@ public record PaymentOrderResponse(
     String providerTransaction,
     Instant createdAt,
     Instant expiresAt,
-    Instant settledAt) {
+    Instant settledAt,
+    String provider) {
   public static PaymentOrderResponse from(PaymentOrderEntity value) {
     return new PaymentOrderResponse(
         value.getOrganizationId(),
@@ -34,6 +35,6 @@ public record PaymentOrderResponse(
         value.getProviderTransaction(),
         value.getCreatedAt(),
         value.getExpiresAt(),
-        value.getSettledAt());
+        value.getSettledAt(), value.getProvider());
   }
 }

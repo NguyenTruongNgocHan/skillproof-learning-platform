@@ -26,6 +26,22 @@ public class CertificateService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.operations.contract.ActivityJournal journal;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private CertificateLifecycleService lifecycle;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  private boolean permitted(UUID org, UUID actor, UUID version, String action) {
+    UUID course =
+        featureDb.queryForObject(
+            "select course_id from course_version where id=?", UUID.class, version);
+    return scoped.allowed(actor, org, action, "COURSE", course);
+  }
+
   private static final String ISSUE_CERTIFICATES = "ISSUE_CERTIFICATES";
   private final CertificationProgramRepository programRepository;
   private final OrganizationAuthorityQuery organizationAuthorityQuery;
@@ -57,9 +73,16 @@ public class CertificateService {
 
   @Transactional(readOnly = true)
   public List<Certificate> listCertificates(UUID actorId, UUID organizationId) {
-    requireCertificateAuthority(organizationId, actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        learnerQuery.isActiveOrganizer(actorId)
+            && organizationAuthorityQuery.activeMember(organizationId, actorId));
     var programIds =
         programRepository.findByOrganizationId(organizationId).stream()
+            .filter(
+                p ->
+                    permitted(p.organizationId(), actorId, p.courseVersionId(), "CERTIFICATE_ISSUE")
+                        || permitted(
+                            p.organizationId(), actorId, p.courseVersionId(), "CERTIFICATE_REVOKE"))
             .map(CertificationProgram::id)
             .toList();
     return certificateRepository.findByProgramIds(programIds);
@@ -74,9 +97,16 @@ public class CertificateService {
       String query,
       int page,
       int size) {
-    requireCertificateAuthority(organizationId, actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        learnerQuery.isActiveOrganizer(actorId)
+            && organizationAuthorityQuery.activeMember(organizationId, actorId));
     var programIds =
         programRepository.findByOrganizationId(organizationId).stream()
+            .filter(
+                p ->
+                    permitted(p.organizationId(), actorId, p.courseVersionId(), "CERTIFICATE_ISSUE")
+                        || permitted(
+                            p.organizationId(), actorId, p.courseVersionId(), "CERTIFICATE_REVOKE"))
             .map(CertificationProgram::id)
             .toList();
     if (programIds.isEmpty()) {
@@ -98,7 +128,13 @@ public class CertificateService {
             .orElseThrow(
                 () -> new NotFoundException("CERTIFICATE_NOT_FOUND", "Certificate not found"));
     CertificationProgram program = requireProgram(certificate.certificationProgramId());
-    requireCertificateAuthority(program.organizationId(), actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(program.organizationId(), actorId, program.courseVersionId(), "CERTIFICATE_ISSUE")
+            || permitted(
+                program.organizationId(),
+                actorId,
+                program.courseVersionId(),
+                "CERTIFICATE_REVOKE"));
     return certificate;
   }
 
@@ -118,7 +154,9 @@ public class CertificateService {
                 () ->
                     new NotFoundException(
                         "CERTIFICATION_PROGRAM_NOT_FOUND", "Certification program not found"));
-    requireCertificateAuthority(program.organizationId(), actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(
+            program.organizationId(), actorId, program.courseVersionId(), "CERTIFICATE_ISSUE"));
     if (eligibility.status() != CertificateEligibility.Status.ELIGIBLE) {
       throw new ConflictException(
           "LEARNER_NOT_ELIGIBLE", "Only eligible learners can receive a certificate");
@@ -156,24 +194,30 @@ public class CertificateService {
     }
     // Every issuer locks the same program row before checking this invariant.
     // Do not recover a unique violation inside a rollback-only transaction.
-    return provenance.capture(
-        certificateRepository.save(
-            new Certificate(
-                UUID.randomUUID(),
-                program.id(),
-                eligibility.id(),
-                eligibility.learnerUserId(),
-                "SP-"
-                    + UUID.randomUUID().toString().replace("-", "").substring(0, 20).toUpperCase(),
-                Certificate.Status.ISSUED,
-                Instant.now(),
-                null,
-                null,
-                program.organizationId(),
-                program.name(),
-                program.courseVersionId(),
-                issuerQuery.find(program.organizationId()).orElseThrow().displayName(),
-                learnerQuery.find(eligibility.learnerUserId()).orElseThrow().email())),
+    return lifecycle.issued(
+        provenance.capture(
+            certificateRepository.save(
+                new Certificate(
+                    UUID.randomUUID(),
+                    program.id(),
+                    eligibility.id(),
+                    eligibility.learnerUserId(),
+                    "SP-"
+                        + UUID.randomUUID()
+                            .toString()
+                            .replace("-", "")
+                            .substring(0, 20)
+                            .toUpperCase(),
+                    Certificate.Status.ISSUED,
+                    Instant.now(),
+                    null,
+                    null,
+                    program.organizationId(),
+                    program.name(),
+                    program.courseVersionId(),
+                    issuerQuery.find(program.organizationId()).orElseThrow().displayName(),
+                    learnerQuery.find(eligibility.learnerUserId()).orElseThrow().email())),
+            actorId),
         actorId);
   }
 
@@ -196,10 +240,15 @@ public class CertificateService {
                     new NotFoundException(
                         "CERTIFICATION_PROGRAM_NOT_FOUND", "Certification program not found"));
     existing = certificateRepository.findById(certificateId).orElseThrow();
-    requireCertificateAuthority(program.organizationId(), actorId);
+    com.skillproof.backend.common.feature.FeatureSupport.allow(
+        permitted(
+            program.organizationId(), actorId, program.courseVersionId(), "CERTIFICATE_REVOKE"));
     if (existing.status() == Certificate.Status.REVOKED) {
       return existing;
     }
+    com.skillproof.backend.common.feature.FeatureSupport.check(
+        !lifecycle.expired(certificateId), "CERTIFICATE_EXPIRED");
+    lifecycle.revoked(existing, actorId, reason);
     journal.record(
         actorId, existing.organizationId(), "CERTIFICATE_REVOKED", certificateId, reason);
     journal.notify(
@@ -245,7 +294,9 @@ public class CertificateService {
   }
 
   private void requireCertificateAuthority(UUID organizationId, UUID actorId) {
-    if (!organizationAuthorityQuery.hasAuthority(organizationId, actorId, ISSUE_CERTIFICATES)) {
+    if (!(scoped != null
+        ? scoped.allowed(actorId, organizationId, "CERTIFICATE_ISSUE", "ORGANIZATION", null)
+        : organizationAuthorityQuery.hasAuthority(organizationId, actorId, ISSUE_CERTIFICATES))) {
       throw new org.springframework.security.access.AccessDeniedException(
           "Certificate authority is required");
     }

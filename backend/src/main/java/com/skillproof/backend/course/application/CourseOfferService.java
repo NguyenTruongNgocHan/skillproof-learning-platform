@@ -46,8 +46,13 @@ public class CourseOfferService implements com.skillproof.backend.course.contrac
             version.getAccessMode(),
             version.getPriceVnd(),
             version.getCertificationPriceVnd());
-    boolean available =
-        !"DRAFT".equals(version.getStatus()) && organizationReady && !course.isSuspended();
+    boolean serving =
+        course.getOrganizationId() == null
+            || organizations
+                .find(course.getOrganizationId())
+                .map(o -> !"SUSPENDED".equals(o.status()))
+                .orElse(false);
+    boolean available = !"DRAFT".equals(version.getStatus()) && serving && !course.isSuspended();
     if (type == ProductType.CERTIFICATION
         && (course.getOrganizationId() == null || !certifications.activeForVersion(versionId))) {
       available = false;
@@ -59,6 +64,7 @@ public class CourseOfferService implements com.skillproof.backend.course.contrac
         version.getPublishedTitle(),
         type == ProductType.CERTIFICATION ? sale.certificationPrice() : sale.learningPrice(),
         "PUBLIC".equals(sale.accessMode())
+            && organizationReady
             && "ACTIVE".equals(sale.state())
             && (type != ProductType.COURSE || "PUBLISHED".equals(version.getStatus())),
         available);

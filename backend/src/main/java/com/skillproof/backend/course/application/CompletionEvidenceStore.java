@@ -14,9 +14,9 @@ public interface CompletionEvidenceStore {
 
   boolean belongsToLearner(UUID enrollmentId, UUID learnerId);
 
-  long resourceCount(UUID versionId);
+  long resourceCount(UUID versionId, boolean requireAllResources);
 
-  long completedResourceCount(UUID enrollmentId);
+  long completedResourceCount(UUID enrollmentId, UUID versionId, boolean requireAllResources);
 
   Policy policy(UUID versionId);
 

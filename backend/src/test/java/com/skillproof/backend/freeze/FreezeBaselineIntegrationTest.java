@@ -28,11 +28,15 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Exercises actual owner-module services and persistence, rather than mocking the business rules.
  */
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+    named = "POSTGRES_IT_ENABLED",
+    matches = "true")
 @SpringBootTest
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "postgres-test"})
 @Import(IdentityTestMailConfig.class)
 @Transactional
 class FreezeBaselineIntegrationTest {
+  @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
   @Autowired UserAccountRepository accounts;
   @Autowired OrganizationService organizations;
   @Autowired com.skillproof.backend.organization.infrastructure.OrganizationRepository membership;
@@ -52,6 +56,7 @@ class FreezeBaselineIntegrationTest {
   @Autowired CoursePreviewService previews;
   @Autowired CourseModerationService moderation;
   @Autowired QuizAuthoringService questions;
+  @Autowired QuestionContributionService contributions;
   @Autowired AssessmentAuthoringService assessments;
   @Autowired QuizAttemptService attempts;
   @Autowired QuizAttemptRepository attemptRepository;
@@ -286,25 +291,47 @@ class FreezeBaselineIntegrationTest {
   record Assessment(UUID id, UUID question, UUID option) {}
 
   Assessment assessment(Org org, Course course, String kind) {
-    var bank = questions.createBank(org.owner(), org.id(), "Bank");
-    var q =
-        questions.addQuestion(
-            org.owner(),
-            bank.id(),
-            "2+2?",
-            List.of(
-                new QuizAuthoringService.Option("4", true),
-                new QuizAuthoringService.Option("5", false)));
-    UUID root = (UUID) ((Map<?, ?>) q.get("question")).get("id");
-    UUID version = (UUID) ((Map<?, ?>) q.get("version")).get("id");
-    UUID option = (UUID) ((List<Map<String, Object>>) q.get("options")).getFirst().get("id");
-    UUID assessment =
-        (UUID)
-            assessments
-                .createAssessment(org.owner(), course.version(), kind, "Assessment", 60, 70, 2)
-                .get("id");
-    assessments.attach(org.owner(), assessment, version, 1, 1);
+    UUID skill = UUID.randomUUID();
+    UUID domain = UUID.randomUUID();
+    jdbc.update("INSERT INTO skill_domain(id, code, name) VALUES (?, ?, 'Arithmetic')",
+        domain, domain.toString());
+    jdbc.update("INSERT INTO skill(id, domain_id, code, name) VALUES (?, ?, ?, 'Addition')",
+        skill, domain, skill.toString());
+    UUID assessment = (UUID) assessments
+        .createAssessment(org.owner(), course.version(), kind, "Assessment", 60, 70, 2).get("id");
+    UUID version = assessments.authorQuestion(org.owner(), assessment, "2+2?",
+        List.of(new QuizAuthoringService.Option("4", true),
+            new QuizAuthoringService.Option("5", false)),
+        new QuestionRevisionService.Metadata(skill, 1, "", null, null, false, false), 1, 1);
+    UUID root = jdbc.queryForObject("SELECT question_id FROM question_version WHERE id = ?",
+        UUID.class, version);
+    UUID option = jdbc.queryForObject(
+        "SELECT id FROM question_option WHERE question_version_id = ? AND correct",
+        UUID.class, version);
     return new Assessment(assessment, root, option);
+  }
+
+  @Test
+  void publishedCourseQuestionRequiresModerationBeforeBattleUse() {
+    var org = organization(true, false);
+    var course = draft(org);
+    var assessment = assessment(org, course, "PRACTICE");
+    assessments.publish(org.owner(), assessment.id());
+    UUID contribution = jdbc.queryForObject("""
+        SELECT c.id FROM question_contribution c
+        JOIN question_version v ON v.id = c.source_revision_id
+        WHERE v.question_id = ? AND c.status = 'PENDING'
+        """, UUID.class, assessment.question());
+    var decision = new QuestionContributionService.Review(
+        QuestionContributionService.Status.APPROVED, "Ready for battle", true);
+    var first = contributions.decide(org.admin(), contribution, decision);
+    var retry = contributions.decide(org.admin(), contribution, decision);
+    assertThat(first).containsEntry("status", "APPROVED").containsEntry("battle_allowed", true);
+    assertThat(retry.get("approved_revision_id")).isEqualTo(first.get("approved_revision_id"));
+    assertThat(jdbc.queryForObject("""
+        SELECT count(*) FROM motivation_event
+        WHERE learner_id = ? AND source_id = ? AND kind = 'QUESTION_APPROVED'
+        """, Integer.class, org.owner(), contribution)).isEqualTo(1);
   }
 
   @Test

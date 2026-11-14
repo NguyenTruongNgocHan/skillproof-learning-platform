@@ -53,7 +53,12 @@ public class QuizController {
 
   public record QuestionInput(
       @NotBlank @Size(max = 2000) String stem,
-      @NotNull @Size(min = 2, max = 8) List<QuizAuthoringService.Option> options) {}
+      @NotNull @Size(min = 2, max = 8) List<QuizAuthoringService.Option> options,
+      UUID baseRevisionId) {
+    public QuestionInput(String stem, List<QuizAuthoringService.Option> options) {
+      this(stem, options, null);
+    }
+  }
 
   public record AssessmentInput(
       @NotBlank @Pattern(regexp = "PRACTICE|MOCK|OFFICIAL") String kind,
@@ -88,6 +93,18 @@ public class QuizController {
     return service.createBank(user(auth), org, input.title());
   }
 
+  public record AssessmentQuestionInput(String stem, List<QuizAuthoringService.Option> options,
+      @NotNull com.skillproof.backend.quiz.application.QuestionRevisionService.Metadata metadata,
+      int position, int points) {}
+
+  @PostMapping("/assessments/{id}/authored-questions")
+  @ResponseStatus(HttpStatus.CREATED)
+  public Map<String, UUID> authorQuestion(Authentication auth, @PathVariable UUID id,
+      @Valid @RequestBody AssessmentQuestionInput input) {
+    return Map.of("revisionId", authoring.authorQuestion(user(auth), id, input.stem(),
+        input.options(), input.metadata(), input.position(), input.points()));
+  }
+
   @GetMapping("/banks/{id}/questions")
   public List<Map<String, Object>> questions(Authentication auth, @PathVariable UUID id) {
     return service.questions(user(auth), id);
@@ -108,7 +125,7 @@ public class QuizController {
   @PostMapping("/questions/{id}/versions")
   public Map<String, Object> revise(
       Authentication auth, @PathVariable UUID id, @Valid @RequestBody QuestionInput input) {
-    return service.revise(user(auth), id, input.stem(), input.options());
+    return service.revise(user(auth), id, input.stem(), input.options(), input.baseRevisionId());
   }
 
   @GetMapping("/versions/{id}/assessments")

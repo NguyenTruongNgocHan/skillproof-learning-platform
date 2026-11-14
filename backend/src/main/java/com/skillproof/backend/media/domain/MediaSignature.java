@@ -30,6 +30,15 @@ public final class MediaSignature {
       return "application/pdf";
     }
     if (head.length >= 12
+        && new String(head, 4, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("ftyp")
+        && java.util.Set.of("M4A ", "M4B ")
+            .contains(new String(head, 8, 4, java.nio.charset.StandardCharsets.US_ASCII)))
+      return "audio/mp4";
+    if (head.length >= 4
+        && new String(head, 0, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("fLaC"))
+      return "audio/flac";
+    if (head.length >= 2 && (head[0] & 255) == 255 && ((head[1] & 246) == 240)) return "audio/aac";
+    if (head.length >= 12
         && new String(head, 4, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("ftyp")) {
       return "video/mp4";
     }
@@ -50,6 +59,6 @@ public final class MediaSignature {
       return "audio/wav";
     }
     throw new BadRequestException(
-        "UNSUPPORTED_MEDIA", "Allowed: JPEG, PNG, WebP, PDF, MP4, WebM, MP3, WAV");
+        "UNSUPPORTED_MEDIA", "Allowed: JPEG, PNG, WebP, PDF, MP4, WebM, MP3, WAV, M4A, AAC, FLAC");
   }
 }

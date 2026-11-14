@@ -30,8 +30,11 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+    named = "POSTGRES_IT_ENABLED",
+    matches = "true")
 @SpringBootTest
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "postgres-test"})
 @Import(IdentityTestMailConfig.class)
 @Transactional
 class CourseActivityFlowIntegrationTest {

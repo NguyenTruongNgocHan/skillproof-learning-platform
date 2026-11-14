@@ -22,6 +22,17 @@ public class MediaAssetEntity {
     courseId = value;
   }
 
+  @Column(name = "question_revision_id")
+  private UUID questionRevisionId;
+
+  public UUID getQuestionRevisionId() {
+    return questionRevisionId;
+  }
+
+  public void setQuestionRevisionId(UUID id) {
+    questionRevisionId = id;
+  }
+
   @Id private UUID id;
 
   @Column(name = "owner_user_id", nullable = false)

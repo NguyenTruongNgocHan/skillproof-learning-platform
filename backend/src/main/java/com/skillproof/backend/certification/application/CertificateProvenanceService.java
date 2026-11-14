@@ -14,6 +14,9 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class CertificateProvenanceService {
+  @org.springframework.beans.factory.annotation.Autowired
+  private CertificateLifecycleService lifecycle;
+
   private final CertificateProvenanceRepository proofs;
   private final CertificateRepository certificates;
   private final IssuerAuthorizationQuery issuers;
@@ -73,19 +76,6 @@ public class CertificateProvenanceService {
   @Transactional(readOnly = true)
   public Map<String, Object> publicProof(String serial) {
     var c = certificates.findBySerial(serial).orElseThrow();
-    var p = proofs.findById(c.id());
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("organizationId", c.organizationId());
-    result.put("issuerName", c.issuerName());
-    result.put("courseVersionId", c.courseVersionId());
-    result.put("credentialStatus", c.status());
-    result.put("proofStatus", "NOT_ANCHORED");
-    p.ifPresent(
-        value -> {
-          result.put("issuerApplicationId", value.getIssuerApplicationId());
-          result.put("credentialHash", value.getCredentialHash());
-          result.put("capturedAt", value.getCapturedAt());
-        });
-    return result;
+    return lifecycle.verify(c);
   }
 }

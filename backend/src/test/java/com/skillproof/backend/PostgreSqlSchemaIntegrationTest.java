@@ -23,7 +23,7 @@ class PostgreSqlSchemaIntegrationTest {
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from flyway_schema_history where success", Integer.class))
-        .isEqualTo(8);
+        .isEqualTo(9);
     String definition =
         jdbc.queryForObject(
             "select pg_get_constraintdef(oid) from pg_constraint where"

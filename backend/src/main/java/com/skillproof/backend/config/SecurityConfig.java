@@ -1,9 +1,9 @@
 package com.skillproof.backend.config;
 
-import com.skillproof.backend.identity.infrastructure.security.JwtAuthenticationFilter;
-import com.skillproof.backend.identity.infrastructure.security.OAuth2LoginSuccessHandler;
 import java.util.List;
+
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -18,17 +18,43 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.skillproof.backend.identity.infrastructure.security.JwtAuthenticationFilter;
+import com.skillproof.backend.identity.infrastructure.security.OAuth2LoginSuccessHandler;
+import com.skillproof.backend.operations.activity.PersonalActivityFilter;
+import com.skillproof.backend.realtime.contract.RealtimeTransport;
+
 @Configuration
 public class SecurityConfig {
+
+  @Bean
+  FilterRegistrationBean<JwtAuthenticationFilter> jwtAuthenticationFilterRegistration(
+      JwtAuthenticationFilter filter) {
+    var registration = new FilterRegistrationBean<>(filter);
+    registration.setEnabled(false);
+    return registration;
+  }
+
+  @Bean
+  FilterRegistrationBean<PersonalActivityFilter> personalActivityFilterRegistration(
+      PersonalActivityFilter filter) {
+    var registration = new FilterRegistrationBean<>(filter);
+    registration.setEnabled(false);
+    return registration;
+  }
 
   @Bean
   SecurityFilterChain securityFilterChain(
       HttpSecurity http,
       JwtAuthenticationFilter jwtFilter,
+      PersonalActivityFilter activityFilter,
       OAuth2LoginSuccessHandler oauthSuccessHandler,
       @Value("${spring.profiles.active:}") String activeProfiles,
       tools.jackson.databind.ObjectMapper json)
       throws Exception {
+
+    // Register JWT first so another custom filter can anchor to its Spring Security order.
+    http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+    http.addFilterAfter(activityFilter, JwtAuthenticationFilter.class);
 
     http.csrf(AbstractHttpConfigurer::disable)
         .cors(Customizer.withDefaults())
@@ -47,15 +73,19 @@ public class SecurityConfig {
                         "/api/v1/library",
                         "/api/v1/library/*",
                         "/api/v1/payments/vnpay/ipn",
-                        "/api/v1/payments/vnpay/return")
+                        "/api/v1/payments/vnpay/return",
+                        "/api/v1/payments/zalopay/callback")
                     .permitAll()
                     .requestMatchers(
                         "/health",
+                        RealtimeTransport.PATH,
                         "/swagger-ui.html",
                         "/swagger-ui/**",
                         "/v3/api-docs/**",
                         "/api/v1/auth/register",
+                        "/api/v1/auth/activate-access-invitation",
                         "/api/v1/public/certificates/**",
+                        "/api/v1/public/learners/**",
                         "/api/v1/public/course-previews/**",
                         "/api/v1/courses/*/preview",
                         "/api/v1/public/organizations/**",
@@ -106,8 +136,7 @@ public class SecurityConfig {
                                           "ACCESS_DENIED",
                                           "Permission" + " denied",
                                           request.getRequestURI())));
-                        }))
-        .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+                        }));
 
     if (activeProfiles.contains("oauth")) {
       http.oauth2Login(oauth -> oauth.successHandler(oauthSuccessHandler));

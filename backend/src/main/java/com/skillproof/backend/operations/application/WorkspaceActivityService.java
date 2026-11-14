@@ -13,6 +13,9 @@ public class WorkspaceActivityService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.identity.contract.IdentityAccessQuery identity;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   private final AuditRepository audit;
   private final NoticeRepository notices;
   private final OrganizationAuthorityQuery authority;
@@ -26,7 +29,8 @@ public class WorkspaceActivityService {
 
   @Transactional(readOnly = true)
   public Page<AuditEntry> audit(UUID actor, UUID org, int page) {
-    if (!identity.isActiveAdmin(actor) && !authority.hasAuthority(org, actor, "MANAGE_MEMBERS"))
+    if (!identity.isActiveAdmin(actor)
+        && !scoped.allowed(actor, org, "VIEW_AUDIT", "ORGANIZATION", null))
       throw new AccessDeniedException("Team authority required");
     return audit.findByOrganizationIdOrderByCreatedAtDesc(
         org, PageRequest.of(Math.max(0, page), 30));

@@ -18,6 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class CourseStructureService implements CourseStructureQuery {
 
   @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.operations.contract.GovernanceReadAudit reviewAudit;
+
   private final CourseContextRepository versions;
   private final CourseModuleJpaRepository modules;
   private final LessonRepository lessons;
@@ -53,6 +60,13 @@ public class CourseStructureService implements CourseStructureQuery {
       throw new ConflictException("VERSION_IMMUTABLE", "Edit only draft content");
     }
     version.invalidateReview();
+    if (featureDb != null)
+      featureDb.update(
+          "insert into course_version_authorship(version_id,updated_by) values(?,?) on"
+              + " conflict(version_id) do update set"
+              + " updated_by=excluded.updated_by,updated_at=now()",
+          versionId,
+          actor);
   }
 
   @Override
@@ -130,10 +144,23 @@ public class CourseStructureService implements CourseStructureQuery {
 
   @Override
   public void requireVersionReader(UUID actor, UUID versionId) {
-    if (!access.canReview(actor)) requireVersionAuthor(actor, versionId);
-    else
-      versions
-          .findById(versionId)
-          .orElseThrow(() -> new NotFoundException("VERSION_NOT_FOUND", "Version not found"));
+    if (!access.canReview(actor))
+      access.read(
+          actor,
+          versions
+              .findCourseByVersionId(versionId)
+              .orElseThrow(() -> new NotFoundException("COURSE_NOT_FOUND", "Course not found")));
+    else {
+      var version =
+          versions
+              .findById(versionId)
+              .orElseThrow(() -> new NotFoundException("VERSION_NOT_FOUND", "Version not found"));
+      if (reviewAudit != null)
+        reviewAudit.record(
+            actor,
+            versions.findCourseByVersionId(versionId).orElseThrow().getOrganizationId(),
+            versionId,
+            "Course governance review");
+    }
   }
 }

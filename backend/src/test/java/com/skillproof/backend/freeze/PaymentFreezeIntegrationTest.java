@@ -24,8 +24,11 @@ import org.springframework.context.annotation.*;
 import org.springframework.test.context.ActiveProfiles;
 
 /** Provider signature cryptography is tested separately; here the gateway port is deterministic. */
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+    named = "POSTGRES_IT_ENABLED",
+    matches = "true")
 @SpringBootTest
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "postgres-test"})
 @Import({IdentityTestMailConfig.class, PaymentFreezeIntegrationTest.GatewayConfig.class})
 class PaymentFreezeIntegrationTest {
   @TestConfiguration

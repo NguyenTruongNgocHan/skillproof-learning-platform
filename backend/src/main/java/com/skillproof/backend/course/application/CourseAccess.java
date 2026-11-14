@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class CourseAccess {
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   private final IdentityAccessQuery identities;
   private final OrganizationAuthorityQuery organizations;
 
@@ -32,9 +35,15 @@ public class CourseAccess {
     }
   }
 
+  public void create(UUID actor, UUID org) {
+    scoped.require(actor, org, "COURSE_CREATE", "ORGANIZATION", null);
+  }
+
   public void manage(UUID actor, CourseEntity course) {
     if (course.getOrganizationId() != null) {
-      organizer(actor, course.getOrganizationId());
+      if (scoped == null) organizer(actor, course.getOrganizationId());
+      else
+        scoped.require(actor, course.getOrganizationId(), "COURSE_EDIT", "COURSE", course.getId());
     } else {
       learner(actor);
       if (!actor.equals(course.getCreatedBy())) {
@@ -48,10 +57,30 @@ public class CourseAccess {
       manage(actor, course);
       return;
     }
+    if (scoped != null) {
+      scoped.require(actor, course.getOrganizationId(), "PRICING_MANAGE", "COURSE", course.getId());
+      return;
+    }
     if (!identities.isActiveOrganizer(actor)
         || !organizations.hasAuthority(course.getOrganizationId(), actor, "MANAGE_PRICING")) {
       throw new AccessDeniedException("Pricing authority required");
     }
+  }
+
+  public void publish(UUID actor, CourseEntity course) {
+    if (course.getOrganizationId() == null) {
+      manage(actor, course);
+      return;
+    }
+    scoped.require(actor, course.getOrganizationId(), "COURSE_PUBLISH", "COURSE", course.getId());
+  }
+
+  public void read(UUID actor, CourseEntity course) {
+    if (course.getOrganizationId() == null) {
+      manage(actor, course);
+      return;
+    }
+    scoped.require(actor, course.getOrganizationId(), "COURSE_VIEW", "COURSE", course.getId());
   }
 
   public boolean canReview(UUID actor) {

@@ -16,8 +16,11 @@ class CompletionEvidenceServiceTest {
       mock(com.skillproof.backend.assignment.contract.AssignmentEvidenceQuery.class);
   private final com.skillproof.backend.course.contract.LessonEvidenceQuery lessons =
       mock(com.skillproof.backend.course.contract.LessonEvidenceQuery.class);
+  private final com.skillproof.backend.motivation.MotivationService motivation =
+      mock(com.skillproof.backend.motivation.MotivationService.class);
   private final CompletionEvidenceService service =
-      new CompletionEvidenceService(store, new ObjectMapper(), assessments, assignments, lessons);
+      new CompletionEvidenceService(store, new ObjectMapper(), assessments, assignments, lessons,
+          motivation);
   private final UUID enrollment = UUID.randomUUID(),
       learner = UUID.randomUUID(),
       version = UUID.randomUUID(),
@@ -43,8 +46,8 @@ class CompletionEvidenceServiceTest {
         .thenReturn(new com.skillproof.backend.course.contract.LessonEvidenceQuery.Evidence(1, 1));
     when(store.lockEnrollment(enrollment))
         .thenReturn(new CompletionEvidenceStore.Enrollment(enrollment, learner, version));
-    when(store.resourceCount(version)).thenReturn(2L);
-    when(store.completedResourceCount(enrollment)).thenReturn(done);
+    when(store.resourceCount(version, true)).thenReturn(2L);
+    when(store.completedResourceCount(enrollment, version, true)).thenReturn(done);
     when(store.policy(version)).thenReturn(new CompletionEvidenceStore.Policy(policy, true, true));
     when(assessments.evidence(version, enrollment))
         .thenReturn(new QuizCompletionEvidenceQuery.AssessmentEvidence(required, passed));
@@ -58,6 +61,7 @@ class CompletionEvidenceServiceTest {
     assertThat(evidence.requiredAssessments()).isEqualTo(2);
     assertThat(evidence.passedAssessments()).isEqualTo(2);
     verify(store).markCompleted(eq(enrollment), any());
+    verify(motivation).courseCompleted(learner, enrollment);
   }
 
   @Test
@@ -65,6 +69,7 @@ class CompletionEvidenceServiceTest {
     fixture(2, 1, 2);
     assertThat(service.evaluate(enrollment, 2, 2).completed()).isFalse();
     verify(store, never()).markCompleted(any(), any());
+    verifyNoInteractions(motivation);
   }
 
   @Test

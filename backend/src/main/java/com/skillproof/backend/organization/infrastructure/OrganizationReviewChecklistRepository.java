@@ -77,12 +77,12 @@ public class OrganizationReviewChecklistRepository {
   public java.util.List<DailyReviewVolume> dailyReviewVolume() {
     return jdbc.query(
         """
-        select cast(d.day as date),
-          (select count(*) from organization_application_revision r where cast(r.submitted_at as date) = cast(d.day as date)) as submitted,
-          (select count(*) from organization_application_revision r where r.reviewed_at is not null and cast(r.reviewed_at as date) = cast(d.day as date)) as reviewed
-        from generate_series(current_date - interval '6 days', current_date, interval '1 day') d(day)
-        order by d.day
-        """,
+select cast(d.day as date),
+  (select count(*) from organization_application_revision r where cast(r.submitted_at as date) = cast(d.day as date)) as submitted,
+  (select count(*) from organization_application_revision r where r.reviewed_at is not null and cast(r.reviewed_at as date) = cast(d.day as date)) as reviewed
+from generate_series(current_date - interval '6 days', current_date, interval '1 day') d(day)
+order by d.day
+""",
         (rs, n) ->
             new DailyReviewVolume(rs.getDate(1).toLocalDate(), rs.getLong(2), rs.getLong(3)));
   }

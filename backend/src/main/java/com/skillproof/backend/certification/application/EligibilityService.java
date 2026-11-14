@@ -19,6 +19,19 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class EligibilityService {
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  private boolean issuer(UUID actor, CertificationProgram p) {
+    UUID course =
+        featureDb.queryForObject(
+            "select course_id from course_version where id=?", UUID.class, p.courseVersionId());
+    return scoped.allowed(actor, p.organizationId(), "CERTIFICATE_ISSUE", "COURSE", course);
+  }
+
   private static final String ISSUE_CERTIFICATES = "ISSUE_CERTIFICATES";
 
   private final com.skillproof.backend.access.contract.AccessEntitlementQuery entitlements;
@@ -61,9 +74,7 @@ public class EligibilityService {
             assessmentEvidence.passedOfficialAssessments());
 
     boolean learnerSelf = actorId.equals(evidence.learnerId());
-    boolean authorizedOrganizer =
-        organizationAuthorityQuery.hasAuthority(
-            program.organizationId(), actorId, ISSUE_CERTIFICATES);
+    boolean authorizedOrganizer = issuer(actorId, program);
     if (!learnerSelf && !authorizedOrganizer) {
       throw new org.springframework.security.access.AccessDeniedException(
           "Eligibility can be evaluated by the learner or an authorized organizer");
@@ -103,9 +114,7 @@ public class EligibilityService {
   public CertificateEligibility latest(UUID actorId, UUID programId, UUID learnerId) {
     CertificationProgram program = requireProgram(programId);
     boolean learnerSelf = actorId.equals(learnerId);
-    boolean authorizedOrganizer =
-        organizationAuthorityQuery.hasAuthority(
-            program.organizationId(), actorId, ISSUE_CERTIFICATES);
+    boolean authorizedOrganizer = issuer(actorId, program);
     if (!learnerSelf && !authorizedOrganizer) {
       throw new org.springframework.security.access.AccessDeniedException("Eligibility is private");
     }

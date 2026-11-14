@@ -21,10 +21,10 @@ interface OrganizationJpaRepository extends JpaRepository<OrganizationEntity, UU
 
   @Query(
       """
-      select organization from OrganizationEntity organization, OrganizationMembershipEntity membership
-      where membership.organizationId = organization.id
-        and membership.userId = :userId and membership.active = true
-      order by organization.createdAt
-      """)
+select organization from OrganizationEntity organization, OrganizationMembershipEntity membership
+where membership.organizationId = organization.id
+  and membership.userId = :userId and membership.active = true
+order by organization.createdAt
+""")
   List<OrganizationEntity> findMembershipOrganizations(UUID userId);
 }

@@ -1,5 +1,6 @@
 package com.skillproof.backend.quiz.application;
 
+import com.skillproof.backend.common.exception.ConflictException;
 import com.skillproof.backend.common.exception.BadRequestException;
 import com.skillproof.backend.common.exception.NotFoundException;
 import com.skillproof.backend.course.contract.CourseQuizAccess;
@@ -17,6 +18,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class QuizAuthoringService {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.identity.contract.IdentityAccessQuery identity;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  private void trackDraft(UUID actor, UUID question, UUID revision) {
+    versions.flush();
+    optionRepository.flush();
+    if (featureDb != null)
+      featureDb.update(
+          "insert into question_revision_detail(revision_id,state,created_by,base_revision_id)"
+              + " values(?,'DRAFT',?,(select revision_id from question_active_revision where"
+              + " question_id=?)) on conflict do nothing",
+          revision,
+          actor,
+          question);
+  }
 
   private final QuizBankRepository banks;
   private final QuizQuestionRootRepository questions;
@@ -57,8 +77,23 @@ public class QuizAuthoringService {
     if (bank.getOrganizationId() == null) {
       access.requirePersonalAuthor(actor, bank.getCreatedBy());
     } else {
-      access.requireOrganizer(actor, bank.getOrganizationId());
+      if (scoped == null) access.requireOrganizer(actor, bank.getOrganizationId());
+      else scoped.require(actor, bank.getOrganizationId(), "QUESTION_EDIT", "BANK", bank.getId());
     }
+  }
+
+  private boolean ownsQuestion(UUID actor, UUID question) {
+    return Boolean.TRUE.equals(featureDb.queryForObject("""
+        SELECT coalesce(d.created_by, b.created_by) = ?
+        FROM question q JOIN question_bank b ON b.id = q.bank_id
+        JOIN question_version v ON v.question_id = q.id AND v.version_no = 1
+        LEFT JOIN question_revision_detail d ON d.revision_id = v.id
+        WHERE q.id = ?
+        """, Boolean.class, actor, question));
+  }
+
+  private void requireQuestionOwner(UUID actor, UUID question) {
+    com.skillproof.backend.common.feature.FeatureSupport.allow(ownsQuestion(actor, question));
   }
 
   public List<com.skillproof.backend.quiz.application.model.BankView> personalBanks(UUID actor) {
@@ -78,27 +113,14 @@ public class QuizAuthoringService {
   @Transactional
   public com.skillproof.backend.quiz.application.model.BankView createBank(
       UUID actor, UUID org, String title) {
-    if (org == null) {
-      access.requireLearner(actor);
-    } else {
-      access.requireOrganizer(actor, org);
-    }
-    if (title == null || title.isBlank() || title.length() > 180)
-      throw new BadRequestException(
-          "BANK_TITLE", "Bank title is required and at most 180 characters");
-    var b = new QuizBank();
-    b.setId(UUID.randomUUID());
-    b.setOrganizationId(org);
-    b.setTitle(title.trim());
-    b.setCreatedBy(actor);
-    b.setCreatedAt(Instant.now());
-    return bankView(banks.save(b));
+    throw new ConflictException("SHARED_QUESTION_BANK", "Use the shared contribution workflow");
   }
 
   public List<Map<String, Object>> questions(UUID actor, UUID bankId) {
     var b = bank(bankId);
     requireBankAuthor(actor, b);
     return questions.findByBankIdOrderByCreatedAtDesc(bankId).stream()
+        .filter(q -> ownsQuestion(actor, q.getId()))
         .map(
             q -> {
               var v = versions.findFirstByQuestionIdOrderByVersionNoDesc(q.getId()).orElseThrow();
@@ -124,6 +146,7 @@ public class QuizAuthoringService {
             .orElseThrow(() -> new NotFoundException("QUIZ_NOT_FOUND", "Quiz record not found"));
     var b = bank(q.getBankId());
     requireBankAuthor(actor, b);
+    requireQuestionOwner(actor, q.getId());
     var v = versions.findFirstByQuestionIdOrderByVersionNoDesc(id).orElseThrow();
     var qm =
         Map.<String, Object>of(
@@ -137,6 +160,8 @@ public class QuizAuthoringService {
             "version_no", v.getVersionNo(),
             "stem", v.getStem(),
             "created_at", v.getCreatedAt());
+    if (b.getOrganizationId() != null && scoped != null)
+      scoped.require(actor, b.getOrganizationId(), "QUESTION_KEY_VIEW", "BANK", b.getId());
     var opts =
         optionRepository.findByQuestionVersionIdOrderByPosition(v.getId()).stream()
             .map(
@@ -206,12 +231,19 @@ public class QuizAuthoringService {
     }
     versions.save(v);
     optionRepository.saveAll(newOptions);
+    trackDraft(actor, q.getId(), v.getId());
     return question(actor, q.getId());
   }
 
   @Transactional
   public Map<String, Object> revise(
       UUID actor, UUID questionId, String stem, List<Option> options) {
+    return revise(actor, questionId, stem, options, null);
+  }
+
+  @Transactional
+  public Map<String, Object> revise(
+      UUID actor, UUID questionId, String stem, List<Option> options, UUID baseRevision) {
     validateOptions(options);
     if (stem == null || stem.isBlank() || stem.length() > 2000)
       throw new BadRequestException(
@@ -222,7 +254,17 @@ public class QuizAuthoringService {
             .orElseThrow(() -> new NotFoundException("QUIZ_NOT_FOUND", "Quiz record not found"));
     var b = bank(q.getBankId());
     requireBankAuthor(actor, b);
+    requireQuestionOwner(actor, q.getId());
     requireEditable(b, q);
+    if (featureDb != null) {
+      var active =
+          featureDb.queryForList(
+              "select revision_id from question_active_revision where question_id=?", questionId);
+      com.skillproof.backend.common.feature.FeatureSupport.check(
+          java.util.Objects.equals(
+              active.isEmpty() ? null : active.getFirst().get("revision_id"), baseRevision),
+          "QUESTION_BASE_CONFLICT");
+    }
     var v = new QuizQuestionVersion();
     v.setId(UUID.randomUUID());
     v.setQuestionId(q.getId());
@@ -242,6 +284,7 @@ public class QuizAuthoringService {
     }
     versions.save(v);
     optionRepository.saveAll(newOptions);
+    trackDraft(actor, questionId, v.getId());
     return question(actor, questionId);
   }
 
@@ -249,7 +292,12 @@ public class QuizAuthoringService {
   public Map<String, Object> versionPreview(UUID actor, UUID id) {
     var v = versions.findById(id).orElseThrow();
     var root = questions.findById(v.getQuestionId()).orElseThrow();
-    if (!identity.isActiveAdmin(actor)) requireBankAuthor(actor, bank(root.getBankId()));
+    requireBankAuthor(actor, bank(root.getBankId()));
+    requireQuestionOwner(actor, root.getId());
+    var sourceBank = bank(root.getBankId());
+    if (sourceBank.getOrganizationId() != null && scoped != null)
+      scoped.require(
+          actor, sourceBank.getOrganizationId(), "QUESTION_KEY_VIEW", "BANK", sourceBank.getId());
     return Map.of(
         "id",
         id,
@@ -271,12 +319,7 @@ public class QuizAuthoringService {
 
   @Transactional
   public void archiveBank(UUID actor, UUID id) {
-    var b =
-        banks
-            .findForUpdate(id)
-            .orElseThrow(() -> new NotFoundException("BANK_NOT_FOUND", "Bank not found"));
-    requireBankAuthor(actor, b);
-    b.archive();
+    throw new ConflictException("SHARED_QUESTION_BANK", "Question banks cannot be archived");
   }
 
   @Transactional
@@ -287,6 +330,7 @@ public class QuizAuthoringService {
             .orElseThrow(() -> new NotFoundException("QUESTION_NOT_FOUND", "Question not found"));
     var b = bank(q.getBankId());
     requireBankAuthor(actor, b);
+    requireQuestionOwner(actor, q.getId());
     q.archive();
   }
 
@@ -297,6 +341,7 @@ public class QuizAuthoringService {
             .findById(id)
             .orElseThrow(() -> new NotFoundException("QUESTION_NOT_FOUND", "Question not found"));
     requireBankAuthor(actor, bank(q.getBankId()));
+    requireQuestionOwner(actor, q.getId());
     return versions.findByQuestionIdOrderByVersionNoDesc(id).stream()
         .map(
             v ->

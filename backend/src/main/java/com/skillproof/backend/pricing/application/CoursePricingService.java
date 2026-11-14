@@ -14,6 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CoursePricingService implements CourseSaleQuery {
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   private final CourseCommercialRepository commercial;
   private final PriceChangeRepository changes;
 
@@ -43,7 +46,15 @@ public class CoursePricingService implements CourseSaleQuery {
 
   private CourseWorkspaceQuery.Context require(UUID actor, UUID version, String authority) {
     var c = courses.context(version);
-    if (c.organizationId() == null || !grants.hasAuthority(c.organizationId(), actor, authority))
+    if (c.organizationId() == null
+        || !(scoped != null
+            ? scoped.allowed(
+                actor,
+                c.organizationId(),
+                authority.equals("MANAGE_PRICING") ? "PRICING_MANAGE" : "COURSE_PUBLISH",
+                "COURSE",
+                c.courseId())
+            : grants.hasAuthority(c.organizationId(), actor, authority)))
       throw new AccessDeniedException(authority + " required");
     return c;
   }
@@ -76,6 +87,10 @@ public class CoursePricingService implements CourseSaleQuery {
     var c = require(actor, version, "MANAGE_PRICING");
     price(learning);
     price(certification);
+    if (certification != 0)
+      throw new BadRequestException(
+          "CERTIFICATION_BUNDLED", "Certification is included in course access");
+    com.skillproof.backend.common.feature.FeatureSupport.text(reason, 1000);
     if (!List.of("PUBLIC", "RESTRICTED").contains(mode)
         || ("RESTRICTED".equals(mode) && (learning != 0 || certification != 0)))
       throw new BadRequestException("OFFER_INVALID", "Invalid offer");

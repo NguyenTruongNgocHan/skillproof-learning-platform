@@ -11,6 +11,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AssessmentAuthoringService {
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureDb;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private QuestionContributionService contributions;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private QuestionRevisionService revisions;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   private final QuizAssessmentRepository assessments;
   private final QuizAssessmentQuestionRepository links;
   private final QuizQuestionVersionRepository versions;
@@ -153,6 +165,31 @@ public class AssessmentAuthoringService {
   }
 
   @Transactional
+  public UUID authorQuestion(UUID actor, UUID assessmentId, String stem,
+      List<QuizAuthoringService.Option> options, QuestionRevisionService.Metadata metadata,
+      int position, int points) {
+    var assessment = editable(actor, assessmentId);
+    UUID organization = assessment.getOrganizationId();
+    UUID owner = organization == null ? learning.versionAuthor(assessment.getVersionId())
+        : featureDb.queryForObject("SELECT owner_user_id FROM organization WHERE id = ?",
+            UUID.class, organization);
+    UUID workspace = UUID.nameUUIDFromBytes(("assessment-authoring:"
+        + (organization == null ? "personal:" + owner : "organization:" + organization))
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    featureDb.update("""
+        INSERT INTO question_bank(id, organization_id, title, created_by, created_at)
+        VALUES (?, ?, 'Course Question Workspace', ?, now()) ON CONFLICT (id) DO NOTHING
+        """, workspace, organization, owner);
+    UUID revision = revisions.draft(actor, workspace, null, null, stem, options, metadata);
+    long lockVersion = featureDb.queryForObject(
+        "SELECT lock_version FROM question_revision_detail WHERE revision_id = ?",
+        Long.class, revision);
+    revisions.release(actor, revision, lockVersion);
+    attach(actor, assessmentId, revision, position, points);
+    return revision;
+  }
+
+  @Transactional
   public void attach(UUID actor, UUID aid, UUID qid, int position, int points) {
     var a = editable(actor, aid);
     var qv =
@@ -161,6 +198,15 @@ public class AssessmentAuthoringService {
             .orElseThrow(() -> new NotFoundException("QUIZ_NOT_FOUND", "Question not found"));
     var q = questions.findById(qv.getQuestionId()).orElseThrow();
     var b = banks.findById(q.getBankId()).orElseThrow();
+    if (featureDb != null
+        && featureDb.queryForObject(
+                "select count(*) from question_revision_detail where revision_id=? and"
+                    + " state='DRAFT'",
+                Integer.class,
+                qid)
+            > 0) throw new ConflictException("REVISION_NOT_RELEASED", "Release the revision first");
+    if (b.getOrganizationId() != null && scoped != null)
+      scoped.require(actor, b.getOrganizationId(), "QUESTION_REUSE", "BANK", b.getId());
     if (b.isArchived() || q.isArchived())
       throw new ConflictException("QUESTION_ARCHIVED", "Cannot attach archived questions");
     if (links.findByAssessmentIdOrderByPosition(aid).stream()
@@ -207,8 +253,22 @@ public class AssessmentAuthoringService {
     if (links.findByAssessmentIdOrderByPosition(id).isEmpty()) {
       throw new BadRequestException("ASSESSMENT_EMPTY", "Add questions before publishing");
     }
+    if (a.getOrganizationId() != null) {
+      var untagged = featureDb.queryForList("""
+          SELECT aq.question_version_id
+          FROM assessment_question aq
+          LEFT JOIN question_revision_detail d ON d.revision_id = aq.question_version_id
+          LEFT JOIN skill s ON s.id = d.skill_id AND s.active
+          WHERE aq.assessment_id = ? AND (s.id IS NULL OR d.state <> 'RELEASED')
+          """, id);
+      if (!untagged.isEmpty()) {
+        throw new ConflictException("ASSESSMENT_QUESTION_TAG_REQUIRED",
+            "Every question must have a released revision with an active skill and difficulty");
+      }
+    }
     a.setStatus(QuizAssessment.Status.PUBLISHED);
     assessments.save(a);
+    contributions.importPublishedAssessment(actor, id);
     return assessment(id);
   }
 

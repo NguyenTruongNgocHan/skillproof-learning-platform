@@ -1,5 +1,6 @@
 package com.skillproof.backend.course.application;
 
+import com.skillproof.backend.motivation.MotivationService;
 import com.skillproof.backend.common.exception.NotFoundException;
 import com.skillproof.backend.course.contract.CompletionEvidenceQuery;
 import java.time.Instant;
@@ -11,6 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class CompletionEvidenceService implements CompletionEvidenceQuery {
+  private final MotivationService motivation;
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.analytics.contract.LearningSignalJournal signals;
 
@@ -28,12 +30,14 @@ public class CompletionEvidenceService implements CompletionEvidenceQuery {
       ObjectMapper json,
       com.skillproof.backend.quiz.contract.QuizCompletionEvidenceQuery assessments,
       com.skillproof.backend.assignment.contract.AssignmentEvidenceQuery assignments,
-      com.skillproof.backend.course.contract.LessonEvidenceQuery lessons) {
+      com.skillproof.backend.course.contract.LessonEvidenceQuery lessons,
+      MotivationService motivation) {
     this.evidenceStore = evidenceStore;
     this.json = json;
     this.assessments = assessments;
     this.assignments = assignments;
     this.lessons = lessons;
+    this.motivation = motivation;
   }
 
   @Override
@@ -44,9 +48,12 @@ public class CompletionEvidenceService implements CompletionEvidenceQuery {
     var assessmentEvidence = assessments.evidence(versionId, enrollmentId);
     required = assessmentEvidence.requiredOfficialAssessments();
     passed = assessmentEvidence.passedOfficialAssessments();
-    int total = Math.toIntExact(evidenceStore.resourceCount(versionId));
-    int completed = Math.toIntExact(evidenceStore.completedResourceCount(enrollmentId));
     CompletionEvidenceStore.Policy policy = evidenceStore.policy(versionId);
+    int total = Math.toIntExact(
+        evidenceStore.resourceCount(versionId, policy.requireAllResources()));
+    int completed = Math.toIntExact(
+        evidenceStore.completedResourceCount(
+            enrollmentId, versionId, policy.requireAllResources()));
 
     var assignmentEvidence = assignments.evidence(versionId, enrollmentId);
     var lessonEvidence = lessons.evidence(versionId, enrollmentId);
@@ -64,6 +71,7 @@ public class CompletionEvidenceService implements CompletionEvidenceQuery {
             lessonEvidence.completed());
     if (done) {
       evidenceStore.markCompleted(enrollmentId, Instant.now());
+      motivation.courseCompleted(enrollment.learnerId(), enrollmentId);
       marketing.conversion(enrollment.learnerId(), versionId, "COMPLETION", enrollmentId);
       signals.record(
           enrollment.learnerId(), versionId, "COURSE_COMPLETED", enrollmentId, java.util.Map.of());

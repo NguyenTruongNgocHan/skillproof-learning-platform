@@ -32,7 +32,11 @@ public class PaymentController {
     this.notifications = notifications;
   }
 
-  public record OrderInput(@NotNull ProductType type, @NotNull UUID productId) {}
+  public record OrderInput(@NotNull ProductType type, @NotNull UUID productId, String voucherCode) {
+    public OrderInput(ProductType type, UUID productId) {
+      this(type, productId, null);
+    }
+  }
 
   @PostMapping("/orders")
   public PaymentOrderService.Checkout checkout(
@@ -41,7 +45,12 @@ public class PaymentController {
       @Valid @RequestBody OrderInput input,
       HttpServletRequest request) {
     return orders.create(
-        (UUID) auth.getPrincipal(), input.type(), input.productId(), key, request.getRemoteAddr());
+        (UUID) auth.getPrincipal(),
+        input.type(),
+        input.productId(),
+        key,
+        request.getRemoteAddr(),
+        input.voucherCode());
   }
 
   @GetMapping("/me/orders")

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @Service
 public class CourseProgressService {
@@ -46,6 +47,18 @@ public class CourseProgressService {
 
   private final CourseEnrollmentService enrollmentService;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.course.infrastructure.CompletionPolicyJpaRepository policies;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.assignment.contract.AssignmentEvidenceQuery assignments;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.course.contract.LessonEvidenceQuery lessons;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private JdbcTemplate jdbc;
+
   private EnrollmentEntity enrollmentEntity(UUID l, UUID id) {
     access.learner(l);
     return enrollments
@@ -69,20 +82,43 @@ public class CourseProgressService {
   public Map<String, Object> progress(UUID learner, UUID id) {
     enrollmentService.enrollment(learner, id);
     var e = enrollmentEntity(learner, id);
-    long done = progress.countByEnrollmentId(id),
-        total = resources.countByVersionId(e.getVersionId());
+    var policy = policies.findById(e.getVersionId()).orElseThrow();
+    long allResources = resources.countForCompletionByVersionId(e.getVersionId(), true);
+    long allCompletedResources = resources.countCompletedForCompletionByVersionId(
+        id, e.getVersionId(), true);
+    long completionResources = resources.countForCompletionByVersionId(
+        e.getVersionId(), policy.isRequireAllResources());
+    long completedCompletionResources = resources.countCompletedForCompletionByVersionId(
+        id, e.getVersionId(), policy.isRequireAllResources());
     var quiz = assessments.evidence(e.getVersionId(), id);
-    return Map.of(
-        "totalResources",
-        total,
-        "completedResources",
-        done,
-        "officialAssessments",
-        quiz.requiredOfficialAssessments(),
-        "passedAssessments",
-        quiz.passedOfficialAssessments(),
-        "completed",
-        "COMPLETED".equals(e.getStatus()));
+    var assignment = assignments.evidence(e.getVersionId(), id);
+    var lesson = lessons.evidence(e.getVersionId(), id);
+    long requiredItems = completionResources + quiz.requiredOfficialAssessments()
+        + assignment.required() + lesson.required();
+    long completedItems = completedCompletionResources + quiz.passedOfficialAssessments()
+        + assignment.passed() + lesson.completed();
+    int percent = requiredItems == 0
+        ? ("COMPLETED".equals(e.getStatus()) ? 100 : 0)
+        : (int) Math.floor(100.0 * Math.min(completedItems, requiredItems) / requiredItems);
+    long activeSeconds = jdbc.queryForObject(
+        "select coalesce(sum(active_seconds), 0) from learning_activity_session where enrollment_id = ?",
+        Long.class, id);
+    return Map.ofEntries(
+        Map.entry("totalResources", allResources),
+        Map.entry("completedResources", allCompletedResources),
+        Map.entry("resourcesRequiredForCompletion", completionResources),
+        Map.entry("resourcesCompletedForCompletion", completedCompletionResources),
+        Map.entry("officialAssessments", quiz.requiredOfficialAssessments()),
+        Map.entry("passedAssessments", quiz.passedOfficialAssessments()),
+        Map.entry("requiredAssignments", assignment.required()),
+        Map.entry("passedAssignments", assignment.passed()),
+        Map.entry("requiredLessons", lesson.required()),
+        Map.entry("completedLessons", lesson.completed()),
+        Map.entry("requiredItems", requiredItems),
+        Map.entry("completedRequiredItems", completedItems),
+        Map.entry("progressPercent", percent),
+        Map.entry("activeLearningSeconds", activeSeconds),
+        Map.entry("completed", "COMPLETED".equals(e.getStatus())));
   }
 
   @Transactional

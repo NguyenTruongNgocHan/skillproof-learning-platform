@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class CourseAuthoringService {
   @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate featureTaxonomy;
+
+  @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.operations.contract.ActivityJournal journal;
 
   @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
@@ -63,6 +66,19 @@ public class CourseAuthoringService {
     access = a;
     media = md;
     assessments = ad;
+  }
+
+  private void recordAuth(UUID actor, UUID version) {
+    if (featureTaxonomy != null) {
+      versions.flush();
+      featureTaxonomy.update(
+          "insert into course_version_authorship(version_id,created_by,updated_by) values(?,?,?) on"
+              + " conflict(version_id) do update set"
+              + " updated_by=excluded.updated_by,updated_at=now()",
+          version,
+          actor,
+          actor);
+    }
   }
 
   private CourseEntity path(UUID id) {
@@ -112,7 +128,7 @@ public class CourseAuthoringService {
     if (org == null) {
       access.learner(actor);
     } else {
-      access.organizer(actor, org);
+      access.create(actor, org);
     }
     var p =
         paths.save(
@@ -128,6 +144,7 @@ public class CourseAuthoringService {
         versions.save(
             new CourseVersionEntity(UUID.randomUUID(), p.getId(), 1, "DRAFT", Instant.now()));
     policies.save(new CompletionPolicyEntity(version.getId(), true, false));
+    recordAuth(actor, version.getId());
     return Map.of(
         "id",
         p.getId(),
@@ -243,6 +260,29 @@ public class CourseAuthoringService {
         source.getId(), draft.getId(), moduleMapping, lessonMapping);
     assignments.cloneVersion(source.getId(), draft.getId(), moduleMapping, lessonMapping);
     media.cloneResourceAssets(resourceMapping);
+    versions.flush();
+    modules.flush();
+    lessons.flush();
+    if (featureTaxonomy != null) {
+      featureTaxonomy.update(
+          "insert into course_skill select ?,skill_id,weight from course_skill where version_id=?",
+          draft.getId(),
+          source.getId());
+      for (var entry : moduleMapping.entrySet())
+        featureTaxonomy.update(
+            "update course_module target set objective=source.objective from course_module source"
+                + " where target.id=? and source.id=?",
+            entry.getValue(),
+            entry.getKey());
+      for (var entry : lessonMapping.entrySet())
+        featureTaxonomy.update(
+            "update course_lesson target set"
+                + " objective=source.objective,estimated_minutes=source.estimated_minutes from"
+                + " course_lesson source where target.id=? and source.id=?",
+            entry.getValue(),
+            entry.getKey());
+    }
+    recordAuth(a, draft.getId());
     return versionResponse(draft);
   }
 
@@ -289,7 +329,22 @@ public class CourseAuthoringService {
           "VERSION_IMMUTABLE", "Publish only a draft");
     }
     var course = path(v.getCourseId());
-    access.manage(a, course);
+    access.publish(a, course);
+    if (featureTaxonomy != null
+        && featureTaxonomy.queryForObject(
+                "select count(*) from course_skill where version_id=?", Integer.class, i)
+            == 0)
+      throw new BadRequestException(
+          "COURSE_SKILLS_REQUIRED", "Assign shared skill taxonomy before publication");
+    if (featureTaxonomy != null) {
+      Double weight =
+          featureTaxonomy.queryForObject(
+              "select coalesce(sum(weight),0) from course_skill where version_id=?",
+              Double.class,
+              i);
+      if (Math.abs(weight - 1.0) > 0.000001)
+        throw new BadRequestException("COURSE_SKILL_WEIGHTS", "Skill weights must sum to 1");
+    }
     if (course.getOrganizationId() == null && !"APPROVED".equals(v.getReviewStatus())) {
       throw new com.skillproof.backend.common.exception.ConflictException(
           "COURSE_REVIEW_REQUIRED", "Community courses require administrator approval");

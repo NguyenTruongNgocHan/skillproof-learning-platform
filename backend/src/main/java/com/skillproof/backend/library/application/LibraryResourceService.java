@@ -19,6 +19,17 @@ public class LibraryResourceService {
 
   private final com.skillproof.backend.media.contract.LibraryMediaQuery media;
   private final LibraryAuthorAccess authors;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<
+          com.skillproof.backend.access.contract.AccessPolicyQuery>
+      accessPolicies;
+
+  private boolean privateInvitation(UUID resource) {
+    return accessPolicies != null
+        && "INVITE_ONLY".equals(accessPolicies.getObject().mode("RESOURCE", resource));
+  }
+
   private final LibraryOfferService offers;
   private final com.skillproof.backend.organization.contract.OrganizationPublicQuery organizations;
   private final LibraryResourceRepository resources;
@@ -83,7 +94,7 @@ public class LibraryResourceService {
         .filter(
             r -> {
               var offer = offers.offer(r.getId());
-              return offer.available() && offer.purchasable();
+              return offer.available() && offer.purchasable() && !privateInvitation(r.getId());
             })
         .map(this::summary)
         .toList();
@@ -92,7 +103,7 @@ public class LibraryResourceService {
   @Transactional(readOnly = true)
   public Summary detail(UUID id) {
     var offer = offers.offer(id);
-    if (!offer.available() || !offer.purchasable()) {
+    if (!offer.available() || !offer.purchasable() || privateInvitation(id)) {
       throw new NotFoundException("RESOURCE_NOT_FOUND", "Public resource not found");
     }
     return summary(published(id));
@@ -163,7 +174,7 @@ public class LibraryResourceService {
         resources
             .lock(id)
             .orElseThrow(() -> new NotFoundException("RESOURCE_NOT_FOUND", "Resource not found"));
-    author(actor, r);
+    authors.publish(actor, r);
     if (!"DRAFT".equals(r.getStatus())) {
       throw new ConflictException("RESOURCE_STATE", "Draft required");
     }
@@ -252,7 +263,8 @@ public class LibraryResourceService {
 
   @Transactional(readOnly = true)
   public List<LibraryResourceEntity> organizationResources(UUID actor, UUID organization) {
-    authors.organization(actor, organization);
-    return resources.findByOrganizationIdOrderByCreatedAtDesc(organization);
+    return resources.findByOrganizationIdOrderByCreatedAtDesc(organization).stream()
+        .filter(r -> authors.canRead(actor, r))
+        .toList();
   }
 }

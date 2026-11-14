@@ -43,6 +43,7 @@ public class DirectUploadService {
     media.requireUploadAccess(actor, scope, target);
     if (!Set.of(
                 "RESOURCE",
+                "QUESTION",
                 "LIBRARY",
                 "SUBMISSION",
                 "ORGANIZATION",
@@ -56,6 +57,8 @@ public class DirectUploadService {
         || size < 1
         || size > 524288000L)
       throw new BadRequestException("UPLOAD_INVALID", "Supported file up to 500 MB required");
+    if (Set.of("ORGANIZATION", "ISSUER").contains(scope) && size > 20971520L)
+      throw new BadRequestException("EVIDENCE_SIZE", "Evidence must be up to 20 MB");
     if (Set.of("BRAND", "COURSE_COVER").contains(scope) && size > 10485760L)
       throw new BadRequestException("BRAND_SIZE", "Image must be up to 10 MB");
     UUID id = UUID.randomUUID(), key = UUID.randomUUID();

@@ -45,6 +45,8 @@ class VnPayNotificationServiceTest {
     ReflectionTestUtils.setField(
         service, "entityManager", mock(jakarta.persistence.EntityManager.class));
     ReflectionTestUtils.setField(service, "marketing", marketing);
+    ReflectionTestUtils.setField(
+        service, "vouchers", mock(com.skillproof.backend.payment.application.VoucherService.class));
     Instant now = Instant.now();
     order =
         new PaymentOrderEntity(

@@ -18,6 +18,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class CertificateController {
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.certification.application.CertificateLifecycleService lifecycle;
+
   private final CertificateService certificateService;
 
   public CertificateController(CertificateService certificateService) {
@@ -119,17 +122,8 @@ public class CertificateController {
   }
 
   @GetMapping("/public/certificates/{serialNumber}")
-  public PublicCertificateResponse verify(@PathVariable String serialNumber) {
-    var certificate = certificateService.verify(serialNumber);
-    return new PublicCertificateResponse(
-        certificate.serialNumber(),
-        certificate.status(),
-        certificate.issuedAt(),
-        certificate.revokedAt(),
-        certificate.issuerName(),
-        certificate.programName(),
-        certificate.courseVersionId(),
-        "NOT_ANCHORED");
+  public java.util.Map<String, Object> verify(@PathVariable String serialNumber) {
+    return lifecycle.verify(certificateService.verify(serialNumber));
   }
 
   public record PublicCertificateResponse(
@@ -157,12 +151,5 @@ public class CertificateController {
   public CertificateResponse adminDetail(Authentication a, @PathVariable UUID id) {
     return CertificateResponse.from(
         certificateService.adminCertificate(authenticatedUserId(a), id));
-  }
-
-  @PostMapping("/admin/certificates/{id}/revoke")
-  public CertificateResponse adminRevoke(
-      Authentication a, @PathVariable UUID id, @Valid @RequestBody RevokeRequest i) {
-    return CertificateResponse.from(
-        certificateService.revoke(authenticatedUserId(a), id, i.reason()));
   }
 }

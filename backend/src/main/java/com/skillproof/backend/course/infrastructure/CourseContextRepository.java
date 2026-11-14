@@ -21,9 +21,9 @@ public interface CourseContextRepository extends JpaRepository<CourseVersionEnti
 
   @Query(
       """
-      select path from CourseEntity path
-      where path.id = (select version.courseId from CourseVersionEntity version where version.id = :versionId)
-      """)
+select path from CourseEntity path
+where path.id = (select version.courseId from CourseVersionEntity version where version.id = :versionId)
+""")
   Optional<CourseEntity> findCourseByVersionId(UUID versionId);
 
   interface PublishedSourceProjection {
@@ -58,11 +58,11 @@ public interface CourseContextRepository extends JpaRepository<CourseVersionEnti
 
   @Query(
       """
-      select version.id as id, path.organizationId as organizationId,
-             version.status as status, policy.logicalId as completionPolicyId
-      from CourseVersionEntity version, CourseEntity path, CompletionPolicyEntity policy
-      where version.id = :versionId and version.courseId = path.id and policy.versionId = version.id
-      """)
+select version.id as id, path.organizationId as organizationId,
+       version.status as status, policy.logicalId as completionPolicyId
+from CourseVersionEntity version, CourseEntity path, CompletionPolicyEntity policy
+where version.id = :versionId and version.courseId = path.id and policy.versionId = version.id
+""")
   Optional<VersionProjection> findCertificationContext(UUID versionId);
 
   @Query(

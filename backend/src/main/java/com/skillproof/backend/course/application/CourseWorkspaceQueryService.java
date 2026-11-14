@@ -88,13 +88,21 @@ public class CourseWorkspaceQueryService implements CourseWorkspaceQuery {
   @org.springframework.beans.factory.annotation.Autowired
   private com.skillproof.backend.organization.contract.OrganizationAuthorityQuery authorities;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
+
   public void requireGrader(UUID actor, UUID version) {
     var c = context(version);
     if (c.organizationId() == null) {
       requireAuthor(actor, version);
       return;
     }
-    if (!authorities.hasAuthority(c.organizationId(), actor, "GRADE_ASSIGNMENTS"))
+    if (!scoped.allowed(
+        actor,
+        c.organizationId(),
+        "ASSIGNMENT_GRADE",
+        "COURSE",
+        versions.findById(version).orElseThrow().getCourseId()))
       throw new org.springframework.security.access.AccessDeniedException(
           "Grading authority required");
   }

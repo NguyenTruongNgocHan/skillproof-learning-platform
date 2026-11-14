@@ -25,9 +25,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.ObjectMapper;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+    named = "POSTGRES_IT_ENABLED",
+    matches = "true")
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "postgres-test"})
 @Import(IdentityTestMailConfig.class)
 class AuthenticationIntegrationTest {
 

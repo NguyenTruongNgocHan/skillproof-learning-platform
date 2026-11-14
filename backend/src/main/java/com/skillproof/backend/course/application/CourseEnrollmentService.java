@@ -64,15 +64,16 @@ public class CourseEnrollmentService {
             .findFirstByCourseIdAndStatusOrderByVersionNoDesc(courseId, "PUBLISHED")
             .orElseThrow(
                 () -> new ConflictException("COURSE_NOT_PUBLISHED", "Published version required"));
-    if (!"ACTIVE"
-        .equals(
-            sales
-                .sale(
-                    version.getId(),
-                    version.getAccessMode(),
-                    version.getPriceVnd(),
-                    version.getCertificationPriceVnd())
-                .state()))
+    if (!entitlements.explicitEffective(learner, ProductType.COURSE, version.getId())
+        && !"ACTIVE"
+            .equals(
+                sales
+                    .sale(
+                        version.getId(),
+                        version.getAccessMode(),
+                        version.getPriceVnd(),
+                        version.getCertificationPriceVnd())
+                    .state()))
       throw new ConflictException("COURSE_CLOSED", "Course is not accepting new enrollments");
     entitlements.require(learner, ProductType.COURSE, version.getId());
     var row =
@@ -109,15 +110,16 @@ public class CourseEnrollmentService {
       }
       return view(existing.get());
     }
-    if (!"ACTIVE"
-        .equals(
-            sales
-                .sale(
-                    version.getId(),
-                    version.getAccessMode(),
-                    version.getPriceVnd(),
-                    version.getCertificationPriceVnd())
-                .state()))
+    if (!entitlements.explicitEffective(learner, ProductType.COURSE, versionId)
+        && !"ACTIVE"
+            .equals(
+                sales
+                    .sale(
+                        version.getId(),
+                        version.getAccessMode(),
+                        version.getPriceVnd(),
+                        version.getCertificationPriceVnd())
+                    .state()))
       throw new ConflictException("COURSE_CLOSED", "Course is not accepting new enrollments");
     var row =
         new EnrollmentEntity(

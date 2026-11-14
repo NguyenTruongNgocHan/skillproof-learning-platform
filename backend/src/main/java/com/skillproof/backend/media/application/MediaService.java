@@ -69,12 +69,16 @@ public class MediaService
   private final MediaAccessPolicy policy;
   private final CourseResourceAccessQuery resources;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.quiz.contract.QuestionMediaPolicy questionMedia;
+
   public void requireUploadAccess(UUID actor, String scope, UUID target) {
     policy.active(actor);
     switch (scope) {
       case "ORGANIZATION" -> policy.writeOrganization(actor, target);
       case "ISSUER", "BRAND" -> issuerWrite(actor, target);
       case "COURSE_COVER" -> workspaceCourses.requireCourseAuthor(actor, target);
+      case "QUESTION" -> questionMedia.write(actor, target);
       case "RESOURCE" -> policy.draftResource(actor, target);
       case "LIBRARY" -> library.requireWrite(actor, target);
       case "SUBMISSION" -> submissions.requireWrite(actor, target);
@@ -132,6 +136,11 @@ public class MediaService
     if (file == null || file.isEmpty() || file.getSize() > LIMIT) {
       throw new BadRequestException("MEDIA_SIZE", "File must contain 1 to 500 MB");
     }
+    if (scope == null) throw new BadRequestException("MEDIA_SCOPE", "Scope required");
+    if (Set.of("AVATAR", "BRAND", "COURSE_COVER").contains(scope) && file.getSize() > 10485760L)
+      throw new BadRequestException("IMAGE_SIZE", "Profile and artwork images must be up to 10 MB");
+    if (Set.of("ORGANIZATION", "ISSUER").contains(scope) && file.getSize() > 20971520L)
+      throw new BadRequestException("EVIDENCE_SIZE", "Evidence must be up to 20 MB");
     if (scope.equals("AVATAR") && target != null) {
       throw new BadRequestException("MEDIA_TARGET", "Avatar has no target");
     }
@@ -143,6 +152,7 @@ public class MediaService
     }
     if (scope.equals("ISSUER") || scope.equals("BRAND")) issuerWrite(actor, target);
     if (scope.equals("COURSE_COVER")) workspaceCourses.requireCourseAuthor(actor, target);
+    if (scope.equals("QUESTION")) questionMedia.write(actor, target);
     if (scope.equals("RESOURCE")) {
       if (target == null) {
         throw new BadRequestException("MEDIA_TARGET", "Resource required");
@@ -167,7 +177,8 @@ public class MediaService
             "COURSE_COVER",
             "RESOURCE",
             "LIBRARY",
-            "SUBMISSION")
+            "SUBMISSION",
+            "QUESTION")
         .contains(scope)) {
       throw new BadRequestException("MEDIA_SCOPE", "Invalid media scope");
     }
@@ -213,6 +224,12 @@ public class MediaService
           && !mime.startsWith("image/")) {
         throw new BadRequestException("MEDIA_TYPE", "Organization document must be PDF or image");
       }
+      if (scope.equals("QUESTION")
+          && !(mime.startsWith("image/")
+              || mime.startsWith("audio/")
+              || mime.startsWith("video/")
+              || mime.equals("application/pdf")))
+        throw new BadRequestException("QUESTION_MEDIA_TYPE", "Use image, audio, video or PDF");
       if (scope.equals("RESOURCE")
           && (("VIDEO".equals(resources.resourceKind(target)) && !mime.startsWith("video/"))
               || ("AUDIO".equals(resources.resourceKind(target)) && !mime.startsWith("audio/"))
@@ -239,6 +256,7 @@ public class MediaService
       m.setId(id);
       m.setOwnerUserId(actor);
       m.setScope(scope);
+      m.setQuestionRevisionId(scope.equals("QUESTION") ? target : null);
       m.setOrganizationId(
           (scope.equals("ORGANIZATION") || scope.equals("ISSUER") || scope.equals("BRAND"))
               ? target
@@ -300,6 +318,9 @@ public class MediaService
       } else if (scope.equals("COURSE_COVER")) {
         workspaceCourses.requireCourseAuthor(actor, target);
         ms = repo.findByScopeAndCourseIdOrderByCreatedAtDesc(scope, target);
+      } else if (scope.equals("QUESTION")) {
+        questionMedia.read(actor, target);
+        ms = repo.findByScopeAndQuestionRevisionIdOrderByCreatedAtDesc(scope, target);
       } else if (scope.equals("RESOURCE")) {
         policy.readResource(actor, target);
         ms = repo.findByScopeAndResourceIdOrderByCreatedAtDesc(scope, target);
@@ -314,6 +335,23 @@ public class MediaService
       }
     }
     return ms.stream().map(this::meta).toList();
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.skillproof.backend.operations.contract.GovernanceReadAudit reviewAudit;
+
+  public Download reviewQuestionDownload(UUID admin, UUID assetId, String reason) {
+    if (!identity.isActiveAdmin(admin)) throw new AccessDeniedException("Admin review required");
+    var asset = one(assetId);
+    if (!"QUESTION".equals(asset.getScope()))
+      throw new AccessDeniedException("Question asset required");
+    reviewAudit.record(
+        admin,
+        null,
+        assetId,
+        com.skillproof.backend.common.feature.FeatureSupport.text(reason, 1000));
+    return new Download(
+        asset.getStorageKey(), asset.getOriginalName(), asset.getMimeType(), asset.getSizeBytes());
   }
 
   public record Download(UUID key, String filename, String mime, long size) {}
@@ -331,6 +369,7 @@ public class MediaService
       case "ORGANIZATION", "ISSUER", "BRAND" ->
           policy.adminOrOrganizer(actor, m.getOrganizationId());
       case "COURSE_COVER" -> workspaceCourses.requireCourseAuthor(actor, m.getCourseId());
+      case "QUESTION" -> questionMedia.readAsset(actor, m.getQuestionRevisionId(), m.getId());
       case "RESOURCE" -> policy.readResource(actor, m.getResourceId());
       case "LIBRARY" -> {
         library.requireRead(actor, m.getLibraryResourceId());
@@ -353,6 +392,7 @@ public class MediaService
     switch (asset.getScope()) {
       case "ORGANIZATION" ->
           policy.removeOrganizationDocument(actor, asset.getOrganizationId(), asset.getId());
+      case "QUESTION" -> questionMedia.write(actor, asset.getQuestionRevisionId());
       case "RESOURCE" -> policy.draftResource(actor, asset.getResourceId());
       case "LIBRARY" -> library.requireWrite(actor, asset.getLibraryResourceId());
       case "SUBMISSION" -> submissions.requireWrite(actor, asset.getSubmissionId());

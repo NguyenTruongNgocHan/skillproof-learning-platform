@@ -58,7 +58,8 @@ public class CoursePreviewService {
     UUID version = modules.findById(r.getModuleId()).orElseThrow().getVersionId();
     var v = versions.findById(version).orElseThrow();
     var offer = offers.offer(ProductType.COURSE, version);
-    if (!r.isPreview()
+    if (!catalog.discoverable(version)
+        || !r.isPreview()
         || !"PUBLISHED".equals(v.getStatus())
         || !offer.available()
         || !offer.purchasable())

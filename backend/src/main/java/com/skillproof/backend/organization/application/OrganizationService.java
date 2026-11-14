@@ -399,6 +399,8 @@ public class OrganizationService {
   public void setGrant(UUID id, UUID actor, UUID member, Grant input) {
     organizations.lockApplication(id).orElseThrow();
     allow(id, actor, "MANAGE_MEMBERS");
+    if (!find(id).ownerUserId().equals(actor))
+      throw new AccessDeniedException("Only the owner manages authority");
     if (!organizations.activeMember(id, member)) {
       throw new NotFoundException("MEMBER_NOT_FOUND", "Active member not found");
     }
@@ -421,6 +423,9 @@ public class OrganizationService {
     if (find(id).ownerUserId().equals(member)) {
       throw new BadRequestException("OWNER_PROTECTED", "Owner cannot be removed");
     }
+    if (!find(id).ownerUserId().equals(actor)
+        && organizations.hasGrant(id, member, "MANAGE_MEMBERS"))
+      throw new AccessDeniedException("Owner must remove delegated member managers");
     if (organizations.deactivate(id, member) == 0) {
       throw new NotFoundException("MEMBER_NOT_FOUND", "Member not found");
     }
