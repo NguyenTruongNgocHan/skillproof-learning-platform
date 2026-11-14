@@ -1,3 +1,4 @@
+name: skillproof-local
 services:
   postgres:
     image: postgres:18
@@ -8,7 +9,7 @@ services:
       POSTGRES_USER: skillproof
       POSTGRES_PASSWORD: skillproof
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -23,7 +24,8 @@ services:
     container_name: skillproof-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -62,6 +64,9 @@ services:
       MINIO_ROOT_USER: skillproof
       MINIO_ROOT_PASSWORD: skillproof123
       MEDIA_S3_BUCKET: skillproof-media
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./s3-cors.json:/configuration/cors.json:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -75,9 +80,17 @@ services:
         aws s3api put-bucket-acl --bucket "$$MEDIA_S3_BUCKET" --acl private \
           --endpoint-url "$$endpoint" >/dev/null
         aws s3api head-bucket --bucket "$$MEDIA_S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null
-        echo "Object storage bucket is ready."
-
+        aws s3api put-bucket-cors --bucket "$$MEDIA_S3_BUCKET" --cors-configuration file:///configuration/cors.json --endpoint-url "$$endpoint"
+        echo "Object storage bucket is ready with private ACL and browser upload CORS."
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:stable
+    profiles: ["blockchain"]
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--chain-id", "31337", "--block-time", "1", "--state", "/chain/state.json"]
+    ports: ["127.0.0.1:8545:8545"]
+    volumes: ["chain_data:/chain"]
 volumes:
+  chain_data:
   postgres_data:
   redis_data:
   minio_data:

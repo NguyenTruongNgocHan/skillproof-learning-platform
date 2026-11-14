@@ -1,7 +1,4 @@
 $ErrorActionPreference = "Stop"
-
-Set-Location (Join-Path $PSScriptRoot "..")
-docker compose -f "infrastructure\docker-compose.yml" run --rm minio-init
-if ($LASTEXITCODE -ne 0) {
-    throw "Object storage bucket initialization failed."
-}
+$compose = Join-Path $PSScriptRoot "docker-compose.yml"
+docker compose -f $compose run --rm minio-init
+if ($LASTEXITCODE -ne 0) { throw "Private bucket/CORS initialization failed." }
