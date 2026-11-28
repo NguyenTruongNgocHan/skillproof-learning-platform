@@ -5,15 +5,15 @@ services:
     container_name: skillproof-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: skillproof
-      POSTGRES_USER: skillproof
-      POSTGRES_PASSWORD: skillproof
+      POSTGRES_DB: ${POSTGRES_DB:-skillproof}
+      POSTGRES_USER: ${POSTGRES_USER:-skillproof}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-skillproof}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U skillproof -d skillproof"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -24,7 +24,7 @@ services:
     container_name: skillproof-redis
     restart: unless-stopped
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -33,38 +33,38 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 5s
 
   minio:
     image: pgsty/silo:latest
     container_name: skillproof-minio
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: skillproof
-      MINIO_ROOT_PASSWORD: skillproof123
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-skillproof}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-skillproof123}
     command: server /data --console-address ":9001"
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/ready"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 10
+      start_period: 15s
 
   minio-init:
     image: amazon/aws-cli:latest
+    container_name: skillproof-minio-init
     depends_on:
       minio:
         condition: service_healthy
     environment:
-      MINIO_ROOT_USER: skillproof
-      MINIO_ROOT_PASSWORD: skillproof123
-      MEDIA_S3_BUCKET: skillproof-media
-      AWS_DEFAULT_REGION: us-east-1
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-skillproof}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-skillproof123}
+      S3_BUCKET: ${S3_BUCKET:-skillproof-media}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
     volumes:
       - ./s3-cors.json:/configuration/cors.json:ro
     entrypoint: ["/bin/sh", "-c"]
@@ -74,23 +74,75 @@ services:
         export AWS_ACCESS_KEY_ID="$$MINIO_ROOT_USER"
         export AWS_SECRET_ACCESS_KEY="$$MINIO_ROOT_PASSWORD"
         endpoint="http://minio:9000"
-        if ! aws s3api head-bucket --bucket "$$MEDIA_S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null 2>&1; then
-          aws s3api create-bucket --bucket "$$MEDIA_S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null
+        ready=0
+        for attempt in $$(seq 1 30); do
+          if aws s3api list-buckets --endpoint-url "$$endpoint" >/dev/null 2>&1; then ready=1; break; fi
+          sleep 2
+        done
+        test "$$ready" -eq 1
+        if ! aws s3api head-bucket --bucket "$$S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null 2>&1; then
+          aws s3api create-bucket --bucket "$$S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null
         fi
-        aws s3api put-bucket-acl --bucket "$$MEDIA_S3_BUCKET" --acl private \
-          --endpoint-url "$$endpoint" >/dev/null
-        aws s3api head-bucket --bucket "$$MEDIA_S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null
-        aws s3api put-bucket-cors --bucket "$$MEDIA_S3_BUCKET" --cors-configuration file:///configuration/cors.json --endpoint-url "$$endpoint"
-        echo "Object storage bucket is ready with private ACL and browser upload CORS."
+        aws s3api put-bucket-acl --bucket "$$S3_BUCKET" --acl private --endpoint-url "$$endpoint" >/dev/null
+        aws s3api put-bucket-cors --bucket "$$S3_BUCKET" --cors-configuration file:///configuration/cors.json --endpoint-url "$$endpoint"
+        aws s3api head-bucket --bucket "$$S3_BUCKET" --endpoint-url "$$endpoint" >/dev/null
+        echo "Private object-storage bucket is ready."
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    container_name: skillproof-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+
+  ollama:
+    image: ollama/ollama:0.5.13
+    container_name: skillproof-ollama
+    profiles: ["ai"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  ai-service:
+    build:
+      context: ../ai-service
+    container_name: skillproof-ai
+    profiles: ["ai"]
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    environment:
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?Set AI_INTERNAL_TOKEN in infrastructure/.env}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:3b-instruct}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-90}
+      AI_KNOWLEDGE_DIR: /app/knowledge
+    ports:
+      - "127.0.0.1:${AI_SERVICE_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   anvil:
     image: ghcr.io/foundry-rs/foundry:stable
+    container_name: skillproof-anvil
     profiles: ["blockchain"]
     entrypoint: ["anvil"]
     command: ["--host", "0.0.0.0", "--chain-id", "31337", "--block-time", "1", "--state", "/chain/state.json"]
-    ports: ["127.0.0.1:8545:8545"]
-    volumes: ["chain_data:/chain"]
+    ports:
+      - "127.0.0.1:${BLOCKCHAIN_PORT:-8545}:8545"
+    volumes:
+      - chain_data:/chain
+
 volumes:
   chain_data:
   postgres_data:
   redis_data:
   minio_data:
+  ollama_data:

@@ -1,0 +1,2 @@
+package com.skillproof.backend.organization.domain;
+public enum OrganizationAuthority { MANAGE_PROFILE,MANAGE_MEMBERS,MANAGE_CONTENT,MANAGE_PRICING,VIEW_ANALYTICS,GRADE_COURSES,ISSUE_CERTIFICATES,MANAGE_FEEDBACK }

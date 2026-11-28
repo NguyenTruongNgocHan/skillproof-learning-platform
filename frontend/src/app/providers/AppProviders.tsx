@@ -1,7 +1,7 @@
-import { ThemeProvider } from "@/app/providers/ThemeProvider"
-import { AuthProvider } from "@/features/auth/providers/AuthProvider"
-import { OrganizationProvider } from "@/features/organization/providers/OrganizationProvider"
-import { ToastProvider } from "@/shared/ui/Toast"
+import { ThemeProvider } from "@/contexts/theme"
+import { AuthProvider } from "@/features/shared/auth/providers/AuthProvider"
+import { OrganizationProvider } from "@/features/shared/organization/providers/OrganizationProvider"
+import { ToastProvider } from "@/contexts/toast"
 import { ReactNode } from "react"
 
 export function AppProviders({ children }: { children: ReactNode }) {

@@ -1,0 +1,161 @@
+.payment-orders__history,
+.payment-orders__refund-history {
+  display: grid;
+  gap: 18px;
+  margin: 22px 0;
+}
+.payment-orders__toolbar,
+.payment-order-card__heading,
+.payment-refund-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+.payment-orders__toolbar h2,
+.payment-orders__refund-history h2 {
+  margin: 0 0 5px;
+}
+.payment-orders__toolbar p,
+.payment-orders__refund-history > div > p {
+  margin: 0;
+  color: var(--muted);
+}
+.payment-orders__toolbar label,
+.payment-order-card form label {
+  display: grid;
+  gap: 7px;
+  min-width: min(260px, 100%);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.payment-orders__toolbar select,
+.payment-order-card textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  padding: 10px 12px;
+  font: inherit;
+}
+.payment-orders__list {
+  display: grid;
+  gap: 12px;
+}
+.payment-order-card {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.payment-order-card__heading h3 {
+  margin: 8px 0 0;
+}
+.payment-order-card__heading > strong {
+  font-size: 1.15rem;
+  white-space: nowrap;
+}
+.payment-order-card__type {
+  color: var(--primary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.payment-order-card dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin: 18px 0;
+}
+.payment-order-card dl div {
+  min-width: 0;
+}
+.payment-order-card dt,
+.payment-order-card form small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.payment-order-card dd {
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+}
+.payment-order-card code,
+.payment-refund-row code {
+  overflow-wrap: anywhere;
+  font-size: 0.78em;
+}
+.payment-order-card__refund {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  font-size: 0.82rem;
+}
+.payment-order-card__refund strong {
+  color: var(--fg);
+}
+.payment-order-card__actions {
+  margin-top: 14px;
+}
+.payment-order-card__actions form {
+  display: grid;
+  gap: 10px;
+  max-width: 620px;
+}
+.payment-order-card__actions form > div {
+  display: flex;
+  gap: 8px;
+}
+.payment-order-card textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+.payment-refund-row {
+  padding: 15px 0;
+  border-top: 1px solid var(--border);
+}
+.payment-refund-row > div:first-child {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.payment-refund-row small,
+.payment-refund-row p,
+.payment-refund-row__state span {
+  color: var(--muted);
+}
+.payment-refund-row p {
+  margin: 3px 0;
+}
+.payment-refund-row__state {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  white-space: nowrap;
+}
+.payment-orders__empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .payment-orders__toolbar,
+  .payment-order-card__heading,
+  .payment-refund-row {
+    flex-direction: column;
+  }
+  .payment-orders__toolbar label {
+    width: 100%;
+  }
+  .payment-order-card dl {
+    grid-template-columns: 1fr;
+  }
+  .payment-refund-row__state {
+    justify-items: start;
+  }
+}

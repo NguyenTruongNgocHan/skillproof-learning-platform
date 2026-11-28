@@ -1,75 +1,69 @@
 package com.skillproof.backend.community.application;
 
-import static com.skillproof.backend.common.feature.FeatureSupport.*;
-
-import com.skillproof.backend.identity.contract.IdentityAccessQuery;
-import com.skillproof.backend.operations.contract.ActivityJournal;
-import java.util.*;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.skillproof.backend.common.application.RequestValues;
+import com.skillproof.backend.common.domain.BusinessException;
+import com.skillproof.backend.community.infrastructure.CommunityJdbcRepository;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import com.skillproof.backend.motivation.application.MotivationService;
+import com.skillproof.backend.motivation.domain.MotivationEventType;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Admin review and abuse-report decisions for community content. */
 @Service
 public class CommunityModerationService {
-  private final JdbcTemplate db;
-  private final IdentityAccessQuery users;
-  private final ActivityJournal journal;
+  private final CommunityJdbcRepository repository;
+  private final com.skillproof.backend.organization.application.PermissionService permissions;
+  private final MotivationService motivation;
 
-  public CommunityModerationService(JdbcTemplate d, IdentityAccessQuery u, ActivityJournal j) {
-    db = d;
-    users = u;
-    journal = j;
+  public CommunityModerationService(CommunityJdbcRepository repository,
+      com.skillproof.backend.organization.application.PermissionService permissions,
+      MotivationService motivation) {
+    this.repository = repository;
+    this.permissions = permissions;
+    this.motivation = motivation;
   }
 
   @Transactional
-  public UUID report(UUID actor, UUID content, String reason) {
-    allow(users.isActiveLearner(actor));
-    users.lockActiveAccount(actor);
-    check(
-        db.queryForObject(
-                "select count(*) from community_content where id=? and status='PUBLISHED'",
-                Integer.class,
-                content)
-            == 1,
-        "CONTENT_UNAVAILABLE");
-    check(
-        db.queryForObject(
-                "select count(*) from community_report where reporter_id=? and content_id=? and"
-                    + " status='PENDING'",
-                Integer.class,
-                actor,
-                content)
-            == 0,
-        "REPORT_ALREADY_PENDING");
-    UUID id = UUID.randomUUID();
-    db.update(
-        "insert into community_report(id,content_id,reporter_id,reason) values(?,?,?,?)",
-        id,
-        content,
-        actor,
-        text(reason, 2000));
-    return id;
+  public void reviewRevision(AuthenticatedActor actor, UUID revisionId, Map<String, Object> body) {
+    permissions.requireAdmin(actor);
+    boolean approved = RequestValues.bool(body, "approved", false);
+    UUID authorId = repository.revisionAuthor(revisionId);
+    if (repository.review(revisionId, actor.userId(), approved,
+        RequestValues.optionalText(body, "reason", 10000)) != 1) {
+      throw BusinessException.conflict("REVISION_NOT_PENDING", "Community revision is no longer pending review");
+    }
+    if (approved) {
+      motivation.awardForEvent(authorId, MotivationEventType.COMMUNITY_CONTRIBUTION_APPROVED,
+          "COMMUNITY_REVISION", revisionId, Instant.now());
+    }
   }
 
-  public List<Map<String, Object>> reports(UUID admin) {
-    allow(users.isActiveAdmin(admin));
-    return db.queryForList(
-        "select * from community_report where status='PENDING' order by created_at limit 100");
+  public List<Map<String, Object>> reviewQueue(AuthenticatedActor actor) {
+    permissions.requireAdmin(actor);
+    return repository.reviewQueue();
+  }
+
+  public List<Map<String, Object>> reports(AuthenticatedActor actor) {
+    permissions.requireAdmin(actor);
+    return repository.reports();
   }
 
   @Transactional
-  public void resolve(UUID admin, UUID id, boolean remove, String reason) {
-    allow(users.isActiveAdmin(admin));
-    var row = db.queryForMap("select * from community_report where id=? for update", id);
-    check("PENDING".equals(row.get("status")), "REPORT_CLOSED");
-    text(reason, 2000);
-    if (remove)
-      db.update("update community_content set status='REMOVED' where id=?", row.get("content_id"));
-    db.update(
-        "update community_report set status='RESOLVED',moderator_id=?,resolution=? where id=?",
-        admin,
-        reason,
-        id);
-    journal.record(admin, null, "COMMUNITY_REPORT_RESOLVED", id, reason);
+  public void moderateReport(AuthenticatedActor actor, UUID reportId, Map<String, Object> body) {
+    permissions.requireAdmin(actor);
+    String status = RequestValues.requiredText(body, "status", 16);
+    if (!List.of("RESOLVED", "DISMISSED").contains(status)) {
+      throw BusinessException.badRequest("INVALID_REPORT_STATUS", "Status must be RESOLVED or DISMISSED");
+    }
+    int updated = repository.moderate(reportId, actor.userId(), status,
+        RequestValues.optionalText(body, "resolution", 10000));
+    if (updated != 1) {
+      throw BusinessException.conflict("REPORT_NOT_OPEN", "Report is no longer open");
+    }
   }
 }

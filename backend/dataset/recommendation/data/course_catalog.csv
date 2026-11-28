@@ -1,0 +1,8 @@
+course_key,mean_presentation_days,mean_assessment_count,presentation_count,assessment_kinds
+AAA,268.5,6.0,2,"Exam,TMA"
+BBB,251.0,10.5,4,"CMA,Exam,TMA"
+CCC,255.0,10.0,2,"CMA,Exam,TMA"
+DDD,251.0,8.75,4,"CMA,Exam,TMA"
+EEE,259.33,5.0,3,"Exam,TMA"
+FFF,254.5,13.0,4,"CMA,Exam,TMA"
+GGG,257.0,10.0,3,"CMA,Exam,TMA"

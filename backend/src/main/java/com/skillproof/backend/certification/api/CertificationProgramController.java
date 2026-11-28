@@ -1,11 +1,16 @@
 package com.skillproof.backend.certification.api;
 
+import com.skillproof.backend.certification.api.model.CertificateIssueRequest;
+import com.skillproof.backend.certification.api.model.CertificationProgramRequest;
+import com.skillproof.backend.certification.api.model.DecisionRequest;
 import com.skillproof.backend.certification.application.CertificationProgramService;
-import com.skillproof.backend.course.contract.EnrollmentLookupQuery;
-import jakarta.validation.Valid;
+import com.skillproof.backend.certification.application.CertificateLifecycleService;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,63 +22,54 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public class CertificationProgramController {
-
-  private final CertificationProgramService certificationProgramService;
-
-  public CertificationProgramController(CertificationProgramService certificationProgramService) {
-    this.certificationProgramService = certificationProgramService;
+  private final CertificationProgramService programs;
+  private final CertificateLifecycleService certificates;
+  public CertificationProgramController(CertificationProgramService programs, CertificateLifecycleService certificates) {
+    this.programs = programs; this.certificates = certificates;
   }
 
-  @PostMapping("/organizations/{organizationId}/certification-programs")
+  @PostMapping("/course-versions/{versionId}/certification-programs")
   @ResponseStatus(HttpStatus.CREATED)
-  public CertificationProgramResponse createProgram(
-      Authentication authentication,
-      @PathVariable UUID organizationId,
-      @Valid @RequestBody CreateCertificationProgramRequest request) {
-    var program =
-        certificationProgramService.createProgram(
-            authenticatedUserId(authentication),
-            organizationId,
-            request.courseVersionId(),
-            request.name());
-    return CertificationProgramResponse.from(program);
+  public Map<String, Object> create(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID versionId, @RequestBody CertificationProgramRequest request) {
+    return Map.of("programId", programs.create(actor, versionId, request.toValues()));
+  }
+
+  @PostMapping("/certification-programs/{programId}/submit")
+  public Map<String, Object> submit(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID programId) {
+    programs.submit(actor, programId);
+    return Map.of("status", "PENDING_ADMIN");
   }
 
   @GetMapping("/organizations/{organizationId}/certification-programs")
-  public java.util.List<CertificationProgramResponse> listPrograms(
-      Authentication authentication, @PathVariable UUID organizationId) {
-    return certificationProgramService
-        .listPrograms(authenticatedUserId(authentication), organizationId)
-        .stream()
-        .map(CertificationProgramResponse::from)
-        .toList();
+  public List<Map<String,Object>> organizationPrograms(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID organizationId) {
+    return programs.listForOrganization(actor,organizationId);
   }
 
-  @GetMapping("/certification-programs/{programId}/enrollments")
-  public org.springframework.data.domain.Page<EnrollmentLookupQuery.EnrollmentSummary> enrollments(
-      Authentication authentication,
-      @PathVariable UUID programId,
-      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String query,
-      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int page,
-      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int size) {
-    return certificationProgramService.searchEnrollments(
-        authenticatedUserId(authentication), programId, query, page, size);
+  @GetMapping("/admin/certification-programs")
+  public List<Map<String, Object>> queue(@AuthenticationPrincipal AuthenticatedActor actor) {
+    return programs.queue(actor);
   }
 
-  @GetMapping("/organizations/{id}/certification-program-sources")
-  public java.util.List<
-          com.skillproof.backend.course.contract.CertificationContextQuery.PublishedSource>
-      sources(Authentication auth, @PathVariable UUID id) {
-    return certificationProgramService.sources(authenticatedUserId(auth), id);
+  @PostMapping("/admin/certification-programs/{programId}/decision")
+  public Map<String, Object> decide(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID programId, @RequestBody DecisionRequest request) {
+    programs.decide(actor, programId, request.toValues());
+    return Map.of("decided", true);
   }
 
-  @PostMapping("/certification-programs/{id}/retire")
-  public CertificationProgramResponse retire(Authentication auth, @PathVariable UUID id) {
-    return CertificationProgramResponse.from(
-        certificationProgramService.retire(authenticatedUserId(auth), id));
+  @GetMapping("/certification-programs/{programId}/eligible-enrollments")
+  public List<Map<String,Object>> eligibleEnrollments(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID programId) {
+    return certificates.eligibleEnrollments(actor,programId);
   }
 
-  private UUID authenticatedUserId(Authentication authentication) {
-    return (UUID) authentication.getPrincipal();
+  @PostMapping("/certification-programs/{programId}/enrollments/{enrollmentId}/issue")
+  public Map<String, Object> issue(@AuthenticationPrincipal AuthenticatedActor actor,
+      @PathVariable UUID programId, @PathVariable UUID enrollmentId,
+      @RequestBody CertificateIssueRequest request) {
+    return certificates.issueForEligibleEnrollment(actor,programId,enrollmentId,request.metadataUri());
   }
 }

@@ -1,157 +1,37 @@
 package com.skillproof.backend.certification.application;
 
-import com.skillproof.backend.certification.domain.CertificationProgram;
-import com.skillproof.backend.common.exception.BadRequestException;
-import com.skillproof.backend.common.exception.ConflictException;
-import com.skillproof.backend.common.exception.NotFoundException;
-import com.skillproof.backend.course.contract.CertificationContextQuery;
-import com.skillproof.backend.course.contract.EnrollmentLookupQuery;
-import com.skillproof.backend.organization.contract.OrganizationAuthorityQuery;
-import java.time.Instant;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skillproof.backend.certification.infrastructure.CertificationJdbcRepository;
+import com.skillproof.backend.common.domain.BusinessException;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import com.skillproof.backend.organization.application.PermissionService;
+import com.skillproof.backend.organization.domain.CoursePermission;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
-import org.springframework.data.domain.Page;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CertificationProgramService {
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.organization.contract.IssuerAuthorizationQuery issuers;
-
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.organization.contract.ScopedAuthorityQuery scoped;
-
-  @org.springframework.beans.factory.annotation.Autowired
-  private org.springframework.jdbc.core.JdbcTemplate db;
-
-  private boolean permitted(UUID actor, UUID org, UUID version) {
-    UUID course =
-        db.queryForObject("select course_id from course_version where id=?", UUID.class, version);
-    return scoped.allowed(actor, org, "CERTIFICATE_ISSUE", "COURSE", course);
+  private final CertificationJdbcRepository repo;private final PermissionService permissions;private final ObjectMapper json;private final String chainId,contract;
+  public CertificationProgramService(CertificationJdbcRepository repo,PermissionService permissions,ObjectMapper json,@Value("${skillproof.blockchain.chain-id:31337}")String chainId,@Value("${skillproof.blockchain.contract-address:}")String contract){this.repo=repo;this.permissions=permissions;this.json=json;this.chainId=chainId;this.contract=contract;}
+  @Transactional public UUID create(AuthenticatedActor actor,UUID version,Map<String,Object> body){Map<String,Object> course;try{course=repo.courseForVersion(version);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw BusinessException.notFound("COURSE_VERSION_NOT_FOUND","Course version does not exist");}if(course.get("organization_id")==null||!Boolean.TRUE.equals(course.get("certificate_enabled")))throw BusinessException.forbidden("ORGANIZATION_CERTIFICATE_REQUIRED","Only an organization-owned course configured for certification can request issuance");permissions.requireCoursePermission(actor,(UUID)course.get("course_id"),CoursePermission.ISSUE_CERTIFICATES);UUID app;try{app=repo.approvedIssuer((UUID)course.get("organization_id"));repo.walletForApp(app,chainId);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw BusinessException.conflict("ISSUER_WALLET_NOT_READY","Approved issuer wallet is not configured for this chain");}if(contract.isBlank())throw BusinessException.conflict("CERTIFICATE_CONTRACT_NOT_CONFIGURED","Configure the deployed ERC-721 certificate contract before requesting issuance");Object template=body.getOrDefault("credentialTemplate",Map.of());String templateJson=toJson(template);return repo.createProgram((UUID)course.get("organization_id"),version,actor.userId(),app,templateJson,sha(templateJson));}
+  @Transactional public void submit(AuthenticatedActor actor,UUID id){permissions.requireCoursePermission(actor,repo.programCourse(id),CoursePermission.ISSUE_CERTIFICATES);if(repo.submitProgram(id)!=1)throw BusinessException.conflict("PROGRAM_NOT_DRAFT","Certification program is no longer a draft");}
+  public List<Map<String,Object>> queue(AuthenticatedActor actor){permissions.requireAdmin(actor);return repo.programsPending();}
+  public List<Map<String,Object>> listForOrganization(AuthenticatedActor actor,UUID organizationId){
+    if(actor==null)throw BusinessException.unauthorized("AUTHENTICATION_REQUIRED","Sign in to view certification programs");
+    boolean admin=actor.role()==com.skillproof.backend.identity.domain.UserRole.ADMIN;
+    if(!admin&&actor.role()!=com.skillproof.backend.identity.domain.UserRole.ORGANIZER)
+      throw BusinessException.forbidden("ORGANIZER_CAPABILITY_REQUIRED","Organizer access is required");
+    if(admin)permissions.requireAdmin(actor);
+    return repo.programsForOrganization(organizationId,actor.userId(),admin);
   }
-
-  private static final String ISSUE_CERTIFICATES = "ISSUE_CERTIFICATES";
-  private final CertificationProgramRepository programRepository;
-  private final OrganizationAuthorityQuery organizationAuthorityQuery;
-  private final CertificationContextQuery certificationContextQuery;
-  private final EnrollmentLookupQuery enrollmentLookupQuery;
-
-  public CertificationProgramService(
-      CertificationProgramRepository programRepository,
-      OrganizationAuthorityQuery organizationAuthorityQuery,
-      CertificationContextQuery certificationContextQuery,
-      EnrollmentLookupQuery enrollmentLookupQuery) {
-    this.programRepository = programRepository;
-    this.organizationAuthorityQuery = organizationAuthorityQuery;
-    this.certificationContextQuery = certificationContextQuery;
-    this.enrollmentLookupQuery = enrollmentLookupQuery;
-  }
-
-  @Transactional
-  public CertificationProgram createProgram(
-      UUID actorId, UUID organizationId, UUID courseVersionId, String name) {
-    com.skillproof.backend.common.feature.FeatureSupport.allow(
-        permitted(actorId, organizationId, courseVersionId));
-    issuers.authorization(organizationId, courseVersionId);
-
-    var context = certificationContextQuery.requireCertificationContext(courseVersionId);
-    if (!organizationId.equals(context.organizationId())) {
-      throw new BadRequestException(
-          "PROGRAM_ORG_MISMATCH", "Certification program organization must own the course");
-    }
-    if (!context.published()) {
-      throw new ConflictException(
-          "COURSE_VERSION_NOT_PUBLISHED",
-          "Certification program requires a published course version");
-    }
-
-    var program =
-        new CertificationProgram(
-            UUID.randomUUID(),
-            organizationId,
-            courseVersionId,
-            context.completionPolicyId(),
-            name.trim(),
-            CertificationProgram.Status.ACTIVE,
-            actorId,
-            Instant.now());
-    return programRepository.save(program);
-  }
-
-  @Transactional(readOnly = true)
-  public List<CertificationProgram> listPrograms(UUID actorId, UUID organizationId) {
-    com.skillproof.backend.common.feature.FeatureSupport.allow(
-        organizationAuthorityQuery.activeMember(organizationId, actorId));
-    return programRepository.findByOrganizationId(organizationId).stream()
-        .filter(p -> permitted(actorId, organizationId, p.courseVersionId()))
-        .toList();
-  }
-
-  @Transactional(readOnly = true)
-  public Page<EnrollmentLookupQuery.EnrollmentSummary> searchEnrollments(
-      UUID actorId, UUID programId, String query, int page, int size) {
-    CertificationProgram program = requireProgram(programId);
-    com.skillproof.backend.common.feature.FeatureSupport.allow(
-        permitted(actorId, program.organizationId(), program.courseVersionId()));
-    return enrollmentLookupQuery.search(
-        program.organizationId(), program.courseVersionId(), query, page, size);
-  }
-
-  @Transactional(readOnly = true)
-  public java.util.List<CertificationContextQuery.PublishedSource> sources(
-      UUID actor, UUID organizationId) {
-    com.skillproof.backend.common.feature.FeatureSupport.allow(
-        organizationAuthorityQuery.activeMember(organizationId, actor));
-    return certificationContextQuery.publishedSources(organizationId).stream()
-        .filter(v -> permitted(actor, organizationId, v.id()))
-        .toList();
-  }
-
-  @Transactional
-  public CertificationProgram retire(UUID actor, UUID id) {
-    var program =
-        programRepository
-            .findForIssue(id)
-            .orElseThrow(
-                () ->
-                    new NotFoundException("CERTIFICATION_PROGRAM_NOT_FOUND", "Program not found"));
-    com.skillproof.backend.common.feature.FeatureSupport.allow(
-        permitted(actor, program.organizationId(), program.courseVersionId()));
-    if (program.status() == CertificationProgram.Status.RETIRED) {
-      return program;
-    }
-    return programRepository.save(
-        new CertificationProgram(
-            program.id(),
-            program.organizationId(),
-            program.courseVersionId(),
-            program.completionPolicyId(),
-            program.name(),
-            CertificationProgram.Status.RETIRED,
-            program.createdByUserId(),
-            program.createdAt()));
-  }
-
-  private CertificationProgram requireProgram(UUID programId) {
-    CertificationProgram program =
-        programRepository
-            .findById(programId)
-            .orElseThrow(
-                () ->
-                    new NotFoundException(
-                        "CERTIFICATION_PROGRAM_NOT_FOUND", "Certification program not found"));
-    if (program.status() != CertificationProgram.Status.ACTIVE) {
-      throw new ConflictException(
-          "CERTIFICATION_PROGRAM_NOT_ACTIVE", "Certification program is not active");
-    }
-    return program;
-  }
-
-  private void requireCertificateAuthority(UUID organizationId, UUID actorId) {
-    if (!organizationAuthorityQuery.hasAuthority(organizationId, actorId, ISSUE_CERTIFICATES)) {
-      throw new org.springframework.security.access.AccessDeniedException(
-          "Certificate authority is required");
-    }
-  }
+  @Transactional public void decide(AuthenticatedActor actor,UUID id,Map<String,Object> body){permissions.requireAdmin(actor);if(repo.decideProgram(id,actor.userId(),Boolean.TRUE.equals(body.get("approved")),body.get("reason")==null?null:String.valueOf(body.get("reason")))!=1)throw BusinessException.conflict("PROGRAM_NOT_PENDING","Certification program is not pending");}
+  private String toJson(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw BusinessException.badRequest("INVALID_CREDENTIAL_TEMPLATE","Credential template must be JSON");}}
+  private String sha(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
 }

@@ -1,8 +1,11 @@
+import { t as tr, useLocale as useUiLocale } from "@/locales/index"
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { Download, Eye, RefreshCcw, X, FileText } from "lucide-react"
-import { mediaApi } from "@/features/media/api/mediaApi"
+import { mediaApi } from "@/features/shared/media/api/mediaApi"
 export default function EvidencePreview({ id, label }: { id: string; label: string }) {
+  useUiLocale()
+
   const [open, setOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [url, setUrl] = useState("")
@@ -88,10 +91,10 @@ export default function EvidencePreview({ id, label }: { id: string; label: stri
         </div>
         <div className="adm-evidence-actions">
           <button className="adm-btn" onClick={() => setOpen(true)}>
-            <Eye size={15} /> Preview
+            <Eye size={15} /> {tr("Preview")}
           </button>
           <button className="adm-btn adm-btn-quiet" onClick={() => void download()}>
-            <Download size={15} /> Download
+            <Download size={15} /> {tr("Download")}
           </button>
         </div>
       </div>
@@ -112,11 +115,11 @@ export default function EvidencePreview({ id, label }: { id: string; label: stri
               <header className="adm-viewer-header">
                 <div>
                   <strong>{label}</strong>
-                  <p>Submission evidence · Secure preview</p>
+                  <p>{tr("Submission evidence · Secure preview")}</p>
                 </div>
                 <button
                   className="adm-icon-button adm-viewer-close"
-                  aria-label="Close evidence preview"
+                  aria-label={tr("Close evidence preview")}
                   onClick={() => setOpen(false)}
                 >
                   <X size={20} />
@@ -124,7 +127,7 @@ export default function EvidencePreview({ id, label }: { id: string; label: stri
               </header>
               <div className="adm-viewer-content">
                 {loading ? (
-                  <div className="adm-viewer-message">Loading document preview…</div>
+                  <div className="adm-viewer-message">{tr("Loading document preview…")}</div>
                 ) : error ? (
                   <div className="adm-viewer-message" role="alert">
                     {error}
@@ -133,12 +136,14 @@ export default function EvidencePreview({ id, label }: { id: string; label: stri
                   <iframe title={label} src={url} className="adm-viewer-frame" />
                 ) : (
                   <div className="adm-viewer-message">
-                    No preview available. Download the original file instead.
+                    {tr("No preview available. Download the original file instead.")}
                   </div>
                 )}
               </div>
               <footer className="adm-viewer-footer">
-                <span>Preview links expire automatically. The original file is unchanged.</span>
+                <span>
+                  {tr("Preview links expire automatically. The original file is unchanged.")}
+                </span>
                 <div>
                   <button
                     className="adm-btn"
@@ -147,10 +152,10 @@ export default function EvidencePreview({ id, label }: { id: string; label: stri
                       setRefreshKey((v) => v + 1)
                     }}
                   >
-                    <RefreshCcw size={15} /> Refresh
+                    <RefreshCcw size={15} /> {tr("Refresh")}
                   </button>
                   <button className="adm-btn adm-btn-primary" onClick={() => void download()}>
-                    <Download size={15} /> Download original
+                    <Download size={15} /> {tr("Download original")}
                   </button>
                 </div>
               </footer>

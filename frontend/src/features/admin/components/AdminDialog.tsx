@@ -1,3 +1,4 @@
+import { t as tr, useLocale as useUiLocale } from "@/locales/index"
 import { useEffect, useId, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { X } from "lucide-react"
@@ -17,6 +18,8 @@ export default function AdminDialog({
   children,
   footer,
 }: AdminDialogProps) {
+  useUiLocale()
+
   const heading = useId()
   const dialogRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -95,7 +98,7 @@ export default function AdminDialog({
           <button
             ref={closeRef}
             className="adm-icon-button adm-dialog-close"
-            aria-label="Close dialog"
+            aria-label={tr("Close dialog")}
             onClick={() => onCloseRef.current()}
           >
             <X size={20} />

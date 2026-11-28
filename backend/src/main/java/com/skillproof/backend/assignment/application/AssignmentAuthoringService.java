@@ -1,161 +1,117 @@
 package com.skillproof.backend.assignment.application;
 
-import com.skillproof.backend.assignment.contract.AssignmentVersionBridge;
-import com.skillproof.backend.assignment.infrastructure.persistence.*;
-import com.skillproof.backend.common.exception.*;
-import com.skillproof.backend.course.contract.CourseStructureQuery;
-import java.time.Instant;
-import java.util.*;
+import com.skillproof.backend.common.application.RequestValues;
+import com.skillproof.backend.common.domain.BusinessException;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import com.skillproof.backend.organization.application.PermissionService;
+import com.skillproof.backend.organization.domain.CoursePermission;
+import com.skillproof.backend.assignment.infrastructure.AssignmentJdbcRepository;
+import java.util.Map;
+import java.util.UUID;
+import java.math.BigDecimal;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Authoring and rubric configuration for course assignments. */
 @Service
-public class AssignmentAuthoringService implements AssignmentVersionBridge {
+public class AssignmentAuthoringService {
+  private final AssignmentJdbcRepository repository;
+  private final PermissionService permissions;
 
-  @org.springframework.beans.factory.annotation.Autowired private AssignmentRubricRepository rubric;
-
-  private final AssignmentRepository assignments;
-  private final CourseStructureQuery courses;
-
-  public AssignmentAuthoringService(
-      AssignmentRepository assignments, CourseStructureQuery courses) {
-    this.assignments = assignments;
-    this.courses = courses;
-  }
-
-  @Transactional
-  public AssignmentEntity create(
-      UUID actor,
-      UUID version,
-      String scope,
-      UUID owner,
-      String title,
-      String instructions,
-      boolean required,
-      int pass,
-      int max,
-      Instant due) {
-    courses.requireDraftAuthor(actor, version);
-    courses.validateOwner(version, scope, owner);
-    if (pass < 1
-        || pass > 100
-        || max < 1
-        || max > 20
-        || title == null
-        || title.isBlank()
-        || title.length() > 180
-        || instructions == null
-        || instructions.isBlank()
-        || instructions.length() > 20000
-        || (due != null && !due.isAfter(Instant.now()))) {
-      throw new BadRequestException("ASSIGNMENT_INVALID", "Invalid assignment policy");
-    }
-    return assignments.save(
-        new AssignmentEntity(
-            UUID.randomUUID(),
-            version,
-            scope,
-            owner,
-            title.trim(),
-            instructions,
-            required,
-            pass,
-            max,
-            due));
-  }
-
-  @Transactional
-  public AssignmentEntity edit(
-      UUID actor,
-      UUID id,
-      String scope,
-      UUID owner,
-      String title,
-      String instructions,
-      boolean required,
-      int pass,
-      int max,
-      Instant due) {
-    var value = assignments.findById(id).orElseThrow();
-    courses.requireDraftAuthor(actor, value.getVersionId());
-    courses.validateOwner(value.getVersionId(), scope, owner);
-    if (pass < 1
-        || pass > 100
-        || max < 1
-        || max > 20
-        || title == null
-        || title.isBlank()
-        || title.length() > 180
-        || instructions == null
-        || instructions.isBlank()
-        || instructions.length() > 20000
-        || (due != null && !due.isAfter(Instant.now())))
-      throw new BadRequestException("ASSIGNMENT_INVALID", "Invalid assignment policy");
-    value.edit(scope, owner, title.trim(), instructions, required, pass, max, due);
-    return value;
-  }
-
-  @Transactional
-  public void delete(UUID actor, UUID id) {
-    var assignment =
-        assignments
-            .findById(id)
-            .orElseThrow(
-                () -> new NotFoundException("ASSIGNMENT_NOT_FOUND", "Assignment not found"));
-    courses.requireDraftAuthor(actor, assignment.getVersionId());
-    assignments.delete(assignment);
+  public AssignmentAuthoringService(AssignmentJdbcRepository repository, PermissionService permissions) {
+    this.repository = repository;
+    this.permissions = permissions;
   }
 
   @Transactional(readOnly = true)
-  public List<AssignmentEntity> authorList(UUID actor, UUID version) {
-    courses.requireVersionReader(actor, version);
-    return assignments.findByVersionId(version);
+  public java.util.List<Map<String,Object>> list(AuthenticatedActor actor, UUID versionId) {
+    permissions.requireCoursePermission(actor, repository.courseId(versionId), CoursePermission.EDIT);
+    return repository.assignments(versionId);
   }
 
-  @Override
-  public boolean hasOwner(String scope, UUID owner) {
-    return assignments.existsByOwnerScopeAndOwnerId(scope, owner);
+  @Transactional(readOnly = true)
+  public java.util.List<Map<String,Object>> rubric(AuthenticatedActor actor, UUID assignmentId) {
+    Map<String,Object> assignment = repository.context(assignmentId);
+    permissions.requireCoursePermission(actor, (UUID) assignment.get("course_id"), CoursePermission.EDIT);
+    return repository.rubric(assignmentId);
   }
 
-  @Override
-  @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-  public void cloneVersion(
-      UUID source, UUID target, Map<UUID, UUID> modules, Map<UUID, UUID> lessons) {
-    for (var old : assignments.findByVersionId(source)) {
-      UUID owner =
-          switch (old.getOwnerScope()) {
-            case "COURSE" -> target;
-            case "MODULE" -> modules.get(old.getOwnerId());
-            case "LESSON" -> lessons.get(old.getOwnerId());
-            default -> throw new IllegalStateException("Invalid activity owner");
-          };
-      var cloned =
-          assignments.save(
-              new AssignmentEntity(
-                  UUID.randomUUID(),
-                  target,
-                  old.getOwnerScope(),
-                  owner,
-                  old.getTitle(),
-                  old.getInstructions(),
-                  old.getRequired(),
-                  old.getPassPercent(),
-                  old.getMaxSubmissions(),
-                  null));
-      for (var criterion : rubric.findByAssignmentIdOrderByPosition(old.getId()))
-        rubric.save(
-            new AssignmentRubricCriterion(
-                UUID.randomUUID(),
-                cloned.getId(),
-                criterion.getTitle(),
-                criterion.getWeight(),
-                criterion.getPosition()));
+  @Transactional
+  public UUID create(AuthenticatedActor actor, UUID versionId, Map<String, Object> body) {
+    UUID lessonId = RequestValues.uuid(body, "lessonId", false);
+    UUID courseId = repository.courseId(versionId);
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    if (lessonId != null && !repository.lessonBelongsToVersion(lessonId, versionId)) {
+      throw BusinessException.badRequest("LESSON_VERSION_MISMATCH",
+          "Assignment lesson must belong to this course version");
     }
+    return repository.create(versionId, lessonId,
+        RequestValues.requiredText(body, "title", 200),
+        RequestValues.requiredText(body, "instructions", 100000),
+        nullableInteger(body, "dueAfterDays"),
+        (int) RequestValues.longValue(body, "maxSubmissions", 3, 1, 100),
+        (int) RequestValues.longValue(body, "passPercent", 60, 0, 100),
+        RequestValues.bool(body, "allowResubmission", true));
   }
 
-  @Override
-  public boolean hasExpiredDeadline(UUID versionId) {
-    return assignments.findByVersionId(versionId).stream()
-        .anyMatch(a -> a.getDueAt() != null && !a.getDueAt().isAfter(Instant.now()));
+  @Transactional
+  public UUID addCriterion(AuthenticatedActor actor, UUID assignmentId, Map<String, Object> body) {
+    Map<String, Object> assignment = repository.context(assignmentId);
+    permissions.requireCoursePermission(actor, (UUID) assignment.get("course_id"), CoursePermission.EDIT);
+    repository.ensureEditableAssignment(assignmentId);
+    return repository.addCriterion(assignmentId,
+        (int) RequestValues.longValue(body, "position", 1, 1, Integer.MAX_VALUE),
+        RequestValues.requiredText(body, "criterion", 500),
+        RequestValues.decimal(body,"maxPoints",BigDecimal.ONE,BigDecimal.valueOf(.01),BigDecimal.valueOf(100000)).doubleValue());
+  }
+
+  @Transactional
+  public void update(AuthenticatedActor actor,UUID assignmentId,Map<String,Object> body) {
+    Map<String,Object> assignment=repository.context(assignmentId);
+    permissions.requireCoursePermission(actor,(UUID)assignment.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableAssignment(assignmentId);
+    repository.updateAssignment(assignmentId,RequestValues.requiredText(body,"title",200),
+        RequestValues.requiredText(body,"instructions",100000),nullableInteger(body,"dueAfterDays"),
+        (int)RequestValues.longValue(body,"maxSubmissions",3,1,100),
+        RequestValues.decimal(body,"passPercent",BigDecimal.valueOf(60),BigDecimal.ZERO,BigDecimal.valueOf(100)).doubleValue(),
+        RequestValues.bool(body,"allowResubmission",true));
+  }
+
+  @Transactional
+  public void delete(AuthenticatedActor actor,UUID assignmentId) {
+    Map<String,Object> assignment=repository.context(assignmentId);
+    permissions.requireCoursePermission(actor,(UUID)assignment.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableAssignment(assignmentId);
+    if(repository.isUsedByAssessment(assignmentId))throw BusinessException.conflict("ASSIGNMENT_IN_ASSESSMENT","Remove this assignment from its assessment before deleting it");
+    if(assignment.get("lesson_id")!=null&&!repository.lessonHasOtherContent(assignmentId))
+      throw BusinessException.conflict("LESSON_CONTENT_REQUIRED","A lesson must retain at least one resource, quiz, or assignment");
+    repository.deleteAssignment(assignmentId);
+  }
+
+  @Transactional
+  public void updateCriterion(AuthenticatedActor actor,UUID assignmentId,UUID criterionId,Map<String,Object> body) {
+    Map<String,Object> criterion=repository.rubricCriterion(criterionId);
+    if(!assignmentId.equals(criterion.get("assignment_id")))throw BusinessException.notFound("RUBRIC_CRITERION_NOT_FOUND","Rubric criterion was not found for this assignment");
+    Map<String,Object> assignment=repository.context(assignmentId);
+    permissions.requireCoursePermission(actor,(UUID)assignment.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableAssignment(assignmentId);
+    repository.updateCriterion(criterionId,(int)RequestValues.longValue(body,"position",1,1,Integer.MAX_VALUE),
+        RequestValues.requiredText(body,"criterion",500),RequestValues.decimal(body,"maxPoints",BigDecimal.ONE,BigDecimal.valueOf(.01),BigDecimal.valueOf(100000)).doubleValue());
+  }
+
+  @Transactional
+  public void deleteCriterion(AuthenticatedActor actor,UUID assignmentId,UUID criterionId) {
+    Map<String,Object> criterion=repository.rubricCriterion(criterionId);
+    if(!assignmentId.equals(criterion.get("assignment_id")))throw BusinessException.notFound("RUBRIC_CRITERION_NOT_FOUND","Rubric criterion was not found for this assignment");
+    Map<String,Object> assignment=repository.context(assignmentId);
+    permissions.requireCoursePermission(actor,(UUID)assignment.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableAssignment(assignmentId);
+    repository.deleteCriterion(criterionId);
+  }
+
+  private Integer nullableInteger(Map<String, Object> body, String key) {
+    long value = RequestValues.longValue(body, key, -1, 1, Integer.MAX_VALUE);
+    return value == -1 ? null : (int) value;
   }
 }

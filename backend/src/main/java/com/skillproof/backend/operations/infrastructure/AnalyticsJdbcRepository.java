@@ -1,0 +1,15 @@
+package com.skillproof.backend.operations.infrastructure;
+
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class AnalyticsJdbcRepository {
+  private final JdbcTemplate db;
+  public AnalyticsJdbcRepository(JdbcTemplate db){this.db=db;}
+  public Map<String,Object> systemOverview(){return db.queryForMap("select (select count(*) from user_account where status='ACTIVE') active_accounts,(select count(*) from organization where status='APPROVED') approved_organizations,(select count(*) from course where status='PUBLISHED') published_courses,(select count(*) from enrollment) enrollments,(select count(*) from enrollment where status='COMPLETED') completed_enrollments,(select count(*) from payment_order where status='PAID') paid_orders,(select coalesce(sum(amount_minor),0) from payment_order where status='PAID') gross_paid_minor,(select count(*) from certificate_provenance) onchain_certificates,(select count(*) from battle where status='COMPLETED') completed_battles");}
+  public Map<String,Object> course(UUID id){return db.queryForMap("select c.id course_id,(select count(*) from enrollment e where e.course_id=c.id) learners,(select count(*) from enrollment e where e.course_id=c.id and e.status='ACTIVE') active_learners,(select count(*) from enrollment e where e.course_id=c.id and e.status='COMPLETED') completed_learners,(select count(*) from assessment_attempt a join enrollment e on e.id=a.enrollment_id where e.course_id=c.id) assessment_attempts,(select count(*) from assessment_attempt a join enrollment e on e.id=a.enrollment_id where e.course_id=c.id and a.status='PASSED') passed_assessments,(select count(*) from assignment_submission s join enrollment e on e.id=s.enrollment_id where e.course_id=c.id) assignment_submissions,(select coalesce(sum(las.credited_seconds),0) from learning_activity_session las join enrollment e on e.id=las.enrollment_id where e.course_id=c.id) credited_learning_seconds,(select count(*) from payment_order po join course_version cv on cv.id=po.course_version_id where cv.course_id=c.id and po.status='PAID') paid_orders,(select coalesce(sum(po.amount_minor),0) from payment_order po join course_version cv on cv.id=po.course_version_id where cv.course_id=c.id and po.status='PAID') gross_paid_minor from course c where c.id=?",id);}
+  public Map<String,Object> recentActivity(){return db.queryForMap("select (select count(*) from learning_activity_session where started_at>=now()-interval '30 days') learner_sessions_30d,(select coalesce(sum(credited_seconds),0) from learning_activity_session where started_at>=now()-interval '30 days') learning_seconds_30d,(select count(*) from discovery_interaction where occurred_at>=now()-interval '30 days') discovery_interactions_30d,(select count(*) from lesson_quiz_attempt where started_at>=now()-interval '30 days') lesson_quiz_attempts_30d,(select count(*) from assessment_attempt where started_at>=now()-interval '30 days') assessment_attempts_30d");}
+}

@@ -32,3 +32,13 @@ coverage/
 # Temporary files
 *.tmp
 *.temp
+
+# Blockchain / Solidity
+out/
+out/build-info/
+cache/
+artifacts/
+build/
+
+# Ignore all Markdown files
+*.md

@@ -1,0 +1,3 @@
+package com.skillproof.backend.identity.infrastructure;
+import com.skillproof.backend.identity.application.RefreshSecretCodec; import java.nio.charset.StandardCharsets; import java.security.*; import java.util.*; import org.springframework.stereotype.Component;
+@Component public class SecureRefreshSecretCodec implements RefreshSecretCodec { public String generate(){byte[] b=new byte[48];new SecureRandom().nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);} public String hash(String raw){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}} }

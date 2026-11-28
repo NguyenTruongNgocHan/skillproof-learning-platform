@@ -1,179 +1,146 @@
 package com.skillproof.backend.course.application;
 
-import com.skillproof.backend.access.contract.AccessEntitlementQuery;
-import com.skillproof.backend.commerce.domain.ProductType;
-import com.skillproof.backend.common.exception.*;
-import com.skillproof.backend.course.infrastructure.*;
-import com.skillproof.backend.organization.contract.OrganizationPublicQuery;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skillproof.backend.common.domain.BusinessException;
+import com.skillproof.backend.course.infrastructure.CourseJdbcRepository;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import com.skillproof.backend.identity.domain.UserRole;
+import com.skillproof.backend.course.contract.CourseCompletionReward;
+import com.skillproof.backend.organization.application.PermissionService;
 import java.time.Instant;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Learner enrollment, lesson progress, and completion evaluation use cases. */
 @Service
 public class CourseEnrollmentService {
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.analytics.contract.LearningSignalJournal signals;
+  private final CourseJdbcRepository repository;
+  private final PermissionService permissions;
+  private final ObjectMapper mapper;
+  private final CourseCompletionReward completionReward;
 
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.pricing.contract.CourseSaleQuery sales;
-
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.analytics.contract.MarketingJournal marketing;
-
-  private final CourseEnrollmentRepository enrollments;
-  private final CourseJpaRepository courses;
-  private final CourseContextRepository versions;
-  private final CourseAccess access;
-  private final AccessEntitlementQuery entitlements;
-  private final OrganizationPublicQuery organizations;
-
-  public CourseEnrollmentService(
-      CourseEnrollmentRepository enrollments,
-      CourseJpaRepository courses,
-      CourseContextRepository versions,
-      CourseAccess access,
-      AccessEntitlementQuery entitlements,
-      OrganizationPublicQuery organizations) {
-    this.enrollments = enrollments;
-    this.courses = courses;
-    this.versions = versions;
-    this.access = access;
-    this.entitlements = entitlements;
-    this.organizations = organizations;
+  public CourseEnrollmentService(CourseJdbcRepository repository, PermissionService permissions,
+      ObjectMapper mapper, CourseCompletionReward completionReward) {
+    this.repository = repository;
+    this.permissions = permissions;
+    this.mapper = mapper;
+    this.completionReward = completionReward;
   }
 
   @Transactional
-  public Map<String, Object> enroll(UUID learner, UUID courseId) {
-    access.learner(learner);
-    var snapshot =
-        courses
-            .findById(courseId)
-            .orElseThrow(() -> new NotFoundException("COURSE_NOT_FOUND", "Course not found"));
-    if (snapshot.getOrganizationId() != null) {
-      organizations.requireApprovedForUpdate(snapshot.getOrganizationId());
+  public UUID enroll(AuthenticatedActor actor, UUID courseId, UUID versionId) {
+    if (actor.role() != UserRole.LEARNER && actor.role() != UserRole.ORGANIZER) throw BusinessException.forbidden("LEARNER_CAPABILITY_REQUIRED", "This account cannot enroll in courses");
+    Map<String, Object> offer = repository.enrollmentOffer(versionId);
+    if (!courseId.equals(offer.get("course_id")) || !"PUBLISHED".equals(offer.get("course_status")) || !"PUBLISHED".equals(offer.get("version_status"))) {
+      throw BusinessException.notFound("COURSE_VERSION_NOT_AVAILABLE", "Published course version not found");
     }
-    courses.findForUpdate(courseId).orElseThrow();
-    var existing = enrollments.findByLearnerIdAndCourseId(learner, courseId);
-    if (existing.isPresent()) {
-      entitlements.require(learner, ProductType.COURSE, existing.get().getVersionId());
-      return view(existing.get());
+    if (!Boolean.TRUE.equals(offer.get("sale_active"))) throw BusinessException.conflict("COURSE_ENROLLMENT_CLOSED", "Course enrollment is closed");
+    Instant now = Instant.now();
+    Instant opens = asInstant(offer.get("enrollment_open_at"));
+    Instant closes = asInstant(offer.get("enrollment_close_at"));
+    if ((opens != null && now.isBefore(opens)) || (closes != null && !now.isBefore(closes))) {
+      throw BusinessException.conflict("ENROLLMENT_WINDOW_CLOSED", "Course enrollment is outside its sale window");
     }
-    var version =
-        versions
-            .findFirstByCourseIdAndStatusOrderByVersionNoDesc(courseId, "PUBLISHED")
-            .orElseThrow(
-                () -> new ConflictException("COURSE_NOT_PUBLISHED", "Published version required"));
-    if (!entitlements.explicitEffective(learner, ProductType.COURSE, version.getId())
-        && !"ACTIVE"
-            .equals(
-                sales
-                    .sale(
-                        version.getId(),
-                        version.getAccessMode(),
-                        version.getPriceVnd(),
-                        version.getCertificationPriceVnd())
-                    .state()))
-      throw new ConflictException("COURSE_CLOSED", "Course is not accepting new enrollments");
-    entitlements.require(learner, ProductType.COURSE, version.getId());
-    var row =
-        new EnrollmentEntity(
-            UUID.randomUUID(), learner, courseId, version.getId(), "ACTIVE", Instant.now());
-    retainFree(row, version);
-    var enrolled = enrollments.save(row);
-    marketing.conversion(learner, version.getId(), "ENROLLMENT", enrolled.getId());
-    signals.record(learner, version.getId(), "ENROLLED", enrolled.getId(), Map.of());
-    return view(enrolled);
+    String mode = String.valueOf(offer.get("access_mode"));
+    if ("RESTRICTED".equals(mode) && !repository.hasApprovedAccessRequest(actor.userId(), versionId)) {
+      throw BusinessException.forbidden("ACCESS_APPROVAL_REQUIRED", "An approved access request is required");
+    }
+    if ("INVITE_ONLY".equals(mode) && !repository.hasAcceptedInvitation(actor.userId(), versionId)) {
+      throw BusinessException.forbidden("INVITATION_REQUIRED", "An accepted invitation is required");
+    }
+    if (((Number) offer.get("learning_price_minor")).longValue() > 0) {
+      throw BusinessException.badRequest("PAYMENT_REQUIRED", "Use checkout for paid courses");
+    }
+    return repository.enroll(actor.userId(), courseId, versionId);
+  }
+
+  public List<Map<String, Object>> mine(AuthenticatedActor actor) { return repository.enrollments(actor.userId()); }
+
+  @Transactional(readOnly = true)
+  public List<Map<String,Object>> roster(AuthenticatedActor actor, UUID courseId, int limit, int offset) {
+    permissions.requireCourseAnalytics(actor, courseId);
+    return repository.courseEnrollments(courseId, Math.min(100, Math.max(1, limit)), Math.max(0, offset));
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String,Object> learningHistory(AuthenticatedActor actor,UUID enrollmentId) {
+    if(actor==null||actor.status()!=com.skillproof.backend.identity.domain.AccountStatus.ACTIVE)
+      throw BusinessException.unauthorized("AUTHENTICATION_REQUIRED","An active account is required");
+    if(actor.role()!=UserRole.LEARNER&&actor.role()!=UserRole.ORGANIZER&&actor.role()!=UserRole.ADMIN)
+      throw BusinessException.forbidden("LEARNER_HISTORY_ACCESS_REQUIRED","Only learning accounts and administrators may view learning history");
+    Map<String,Object> enrollment=repository.enrollment(enrollmentId);
+    permissions.requireLearnerOrSelf(actor,(UUID)enrollment.get("learner_id"));
+    Map<String,Object> result=new java.util.LinkedHashMap<>();
+    result.put("enrollment",enrollment);
+    result.put("progress",repository.progress(enrollmentId));
+    result.put("lessons",repository.lessonProgressHistory(enrollmentId));
+    result.put("completionEvaluations",repository.completionHistory(enrollmentId));
+    return result;
   }
 
   @Transactional
-  public Map<String, Object> enrollVersion(UUID learner, UUID versionId) {
-    access.learner(learner);
-    var version =
-        versions
-            .findById(versionId)
-            .orElseThrow(() -> new NotFoundException("VERSION_NOT_FOUND", "Version not found"));
-    var course = courses.findById(version.getCourseId()).orElseThrow();
-    if (course.getOrganizationId() != null) {
-      organizations.requireApprovedForUpdate(course.getOrganizationId());
+  public void updateProgress(AuthenticatedActor actor, UUID enrollmentId, UUID lessonId, String status) {
+    Map<String, Object> enrollment = repository.enrollment(enrollmentId);
+    if (!actor.userId().equals(enrollment.get("learner_id"))) throw BusinessException.forbidden("ENROLLMENT_OWNER_REQUIRED", "Enrollment belongs to another learner");
+    if (!List.of("IN_PROGRESS", "COMPLETED").contains(status)) throw BusinessException.badRequest("INVALID_PROGRESS_STATUS", "Status must be IN_PROGRESS or COMPLETED");
+    if ("COMPLETED".equals(status) && !repository.lessonRequirementsPassed(enrollmentId, lessonId)) {
+      throw BusinessException.conflict("LESSON_REQUIREMENTS_NOT_MET", "Pass every quiz and assignment in this lesson before marking it complete");
     }
-    courses.findForUpdate(course.getId()).orElseThrow();
-    if ("DRAFT".equals(version.getStatus())) {
-      throw new ConflictException("VERSION_UNPUBLISHED", "Published course required");
-    }
-    entitlements.require(learner, ProductType.COURSE, versionId);
-    var existing = enrollments.findByLearnerIdAndCourseId(learner, course.getId());
-    if (existing.isPresent()) {
-      if (!versionId.equals(existing.get().getVersionId())) {
-        throw new ConflictException(
-            "ENROLLMENT_PINNED", "Existing enrollment uses another version");
+    repository.setLessonProgress(enrollmentId, lessonId, status);
+    evaluateCompletion(enrollmentId, enrollment);
+  }
+
+  @Transactional
+  public Map<String, Object> evaluateCompletion(AuthenticatedActor actor, UUID enrollmentId) {
+    Map<String, Object> enrollment = repository.enrollment(enrollmentId);
+    permissions.requireLearnerOrSelf(actor, (UUID) enrollment.get("learner_id"));
+    return evaluateCompletion(enrollmentId, enrollment);
+  }
+
+  /** Re-evaluate from authoritative database state after a quiz result or grade is recorded. */
+  @Transactional
+  public Map<String, Object> evaluateCompletionForEnrollment(UUID enrollmentId) {
+    Map<String, Object> enrollment = repository.enrollment(enrollmentId);
+    return evaluateCompletion(enrollmentId, enrollment);
+  }
+
+  private Map<String, Object> evaluateCompletion(UUID enrollmentId, Map<String, Object> enrollment) {
+    Map<String, Object> progress = repository.progress(enrollmentId);
+    double percent = ((Number) progress.get("progress_percent")).doubleValue();
+    Map<String, Object> version = repository.getVersion((UUID) enrollment.get("course_version_id"));
+    Map<String,Object> requirements=repository.completionRequirements(enrollmentId);
+    boolean requiredContentComplete=count(requirements,"required_lessons")==count(requirements,"completed_required_lessons")
+        &&count(requirements,"required_quizzes")==count(requirements,"passed_required_quizzes")
+        &&count(requirements,"required_assignments")==count(requirements,"passed_required_assignments")
+        &&count(requirements,"final_assessments")==count(requirements,"passed_final_assessments");
+    Object learningDeadline=progress.get("learning_deadline_at");
+    boolean beforeLearningDeadline=learningDeadline==null||!Instant.now().isAfter(asInstant(learningDeadline));
+    boolean openEnrollment = List.of("ACTIVE", "COMPLETED").contains(enrollment.get("status"));
+    boolean complete = openEnrollment && requiredContentComplete && beforeLearningDeadline
+        && percent >= ((Number) version.get("completion_min_lesson_percent")).doubleValue();
+    String snapshot;
+    Map<String,Object> evidence=new java.util.LinkedHashMap<>();evidence.put("progress",progress);evidence.put("requirements",requirements);evidence.put("requiredContentComplete",requiredContentComplete);evidence.put("beforeLearningDeadline",beforeLearningDeadline);
+    try { snapshot = mapper.writeValueAsString(evidence); }
+    catch (Exception ex) { throw new IllegalStateException("Could not serialize completion snapshot", ex); }
+    UUID evaluation = repository.evaluateCompletion(enrollmentId, complete ? "COMPLETED" : "NOT_COMPLETED", snapshot);
+    if (complete) {
+      if (repository.markEnrollmentCompleted(enrollmentId) == 1) {
+        completionReward.award((UUID) enrollment.get("learner_id"), enrollmentId, Instant.now());
       }
-      return view(existing.get());
     }
-    if (!entitlements.explicitEffective(learner, ProductType.COURSE, versionId)
-        && !"ACTIVE"
-            .equals(
-                sales
-                    .sale(
-                        version.getId(),
-                        version.getAccessMode(),
-                        version.getPriceVnd(),
-                        version.getCertificationPriceVnd())
-                    .state()))
-      throw new ConflictException("COURSE_CLOSED", "Course is not accepting new enrollments");
-    var row =
-        new EnrollmentEntity(
-            UUID.randomUUID(), learner, course.getId(), versionId, "ACTIVE", Instant.now());
-    retainFree(row, version);
-    var enrolled = enrollments.save(row);
-    marketing.conversion(learner, versionId, "ENROLLMENT", enrolled.getId());
-    signals.record(learner, versionId, "ENROLLED", enrolled.getId(), Map.of());
-    return view(enrolled);
+    return Map.of("evaluationId", evaluation, "status", complete ? "COMPLETED" : "NOT_COMPLETED", "progress", progress,"requirements",requirements,"requiredContentComplete",requiredContentComplete,"beforeLearningDeadline",beforeLearningDeadline,"openEnrollment",openEnrollment);
   }
 
-  private void retainFree(EnrollmentEntity row, CourseVersionEntity version) {
-    var sale =
-        sales.sale(
-            version.getId(),
-            version.getAccessMode(),
-            version.getPriceVnd(),
-            version.getCertificationPriceVnd());
-    row.retainFreeAccess("PUBLIC".equals(sale.accessMode()) && sale.learningPrice() == 0);
-  }
+  private long count(Map<String,Object> values,String key){Object value=values.get(key);return value instanceof Number number?number.longValue():0;}
 
-  private Map<String, Object> view(EnrollmentEntity e) {
-    var v = versions.findById(e.getVersionId()).orElseThrow();
-    var row = new java.util.LinkedHashMap<String, Object>();
-    row.put("id", e.getId());
-    row.put("learner_id", e.getLearnerId());
-    row.put("course_id", e.getCourseId());
-    row.put("version_id", e.getVersionId());
-    row.put("version_no", v.getVersionNo());
-    row.put("title", v.getPublishedTitle());
-    row.put("summary", v.getPublishedSummary());
-    row.put("status", e.getStatus());
-    row.put("enrolled_at", e.getEnrolledAt());
-    row.put("completed_at", e.getCompletedAt());
-    return row;
-  }
-
-  @Transactional(readOnly = true)
-  public List<Map<String, Object>> mine(UUID learner) {
-    access.learner(learner);
-    return enrollments.findByLearnerIdOrderByEnrolledAtDesc(learner).stream()
-        .map(this::view)
-        .toList();
-  }
-
-  @Transactional(readOnly = true)
-  public Map<String, Object> enrollment(UUID learner, UUID id) {
-    access.learner(learner);
-    var e =
-        enrollments
-            .findByIdAndLearnerId(id, learner)
-            .orElseThrow(
-                () -> new NotFoundException("ENROLLMENT_NOT_FOUND", "Enrollment not found"));
-    entitlements.require(learner, ProductType.COURSE, e.getVersionId());
-    return view(e);
+  private Instant asInstant(Object value) {
+    if (value == null) return null;
+    if (value instanceof Instant instant) return instant;
+    if (value instanceof java.sql.Timestamp timestamp) return timestamp.toInstant();
+    if (value instanceof java.time.OffsetDateTime dateTime) return dateTime.toInstant();
+    throw BusinessException.badRequest("INVALID_SALE_WINDOW", "Sale window timestamp could not be interpreted");
   }
 }

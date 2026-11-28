@@ -1,0 +1,46 @@
+/* =========================================================
+   SkillProof application typography foundation
+   Landing/Auth are the visual source of truth. Authenticated
+   surfaces opt into this shared frame with .skillproof-app-theme.
+   ========================================================= */
+.skillproof-app-theme h1,
+.skillproof-app-theme h2,
+.skillproof-app-theme h3 {
+  color: var(--fg);
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+.skillproof-app-theme h1 {
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.skillproof-app-theme h2 {
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.skillproof-app-theme h3 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.skillproof-app-theme {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.skillproof-app-theme h1,
+.skillproof-app-theme h2,
+.skillproof-app-theme h3,
+.skillproof-app-theme button,
+.skillproof-app-theme input,
+.skillproof-app-theme select,
+.skillproof-app-theme textarea {
+  font-family: inherit;
+}
+
+.skillproof-app-theme p {
+  color: var(--fg-muted);
+}

@@ -1,578 +1,355 @@
 package com.skillproof.backend.course.application;
 
-import com.skillproof.backend.common.exception.BadRequestException;
-import com.skillproof.backend.common.exception.NotFoundException;
-import com.skillproof.backend.course.contract.CourseAssessmentDependency;
-import com.skillproof.backend.course.contract.CourseMediaDependency;
-import com.skillproof.backend.course.infrastructure.CompletionPolicyEntity;
-import com.skillproof.backend.course.infrastructure.CompletionPolicyJpaRepository;
-import com.skillproof.backend.course.infrastructure.CourseContextRepository;
-import com.skillproof.backend.course.infrastructure.CourseEntity;
-import com.skillproof.backend.course.infrastructure.CourseJpaRepository;
-import com.skillproof.backend.course.infrastructure.CourseModuleEntity;
-import com.skillproof.backend.course.infrastructure.CourseModuleJpaRepository;
-import com.skillproof.backend.course.infrastructure.CourseResourceEntity;
-import com.skillproof.backend.course.infrastructure.CourseResourceJpaRepository;
-import com.skillproof.backend.course.infrastructure.CourseVersionEntity;
-import java.time.Instant;
-import java.util.HashMap;
+import com.skillproof.backend.common.application.RequestValues;
+import com.skillproof.backend.common.domain.BusinessException;
+import com.skillproof.backend.course.infrastructure.CourseJdbcRepository;
+import com.skillproof.backend.course.domain.CourseOrderValidator;
+import com.skillproof.backend.course.domain.CourseSkillAssignment;
+import com.skillproof.backend.course.api.model.CourseSkillsRequest;
+import com.skillproof.backend.identity.domain.AuthenticatedActor;
+import com.skillproof.backend.organization.application.PermissionService;
+import com.skillproof.backend.organization.domain.CoursePermission;
+import com.skillproof.backend.organization.domain.OrganizationAuthority;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Course and lesson authoring use cases. Review, catalog, and enrollment live in separate services. */
 @Service
-@Transactional(readOnly = true)
 public class CourseAuthoringService {
-  @org.springframework.beans.factory.annotation.Autowired
-  private org.springframework.jdbc.core.JdbcTemplate featureTaxonomy;
+  private final CourseJdbcRepository repository;
+  private final PermissionService permissions;
+  private final LessonContentInitializer lessonContent;
 
-  @org.springframework.beans.factory.annotation.Autowired
-  private com.skillproof.backend.operations.contract.ActivityJournal journal;
-
-  @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
-
-  private final com.skillproof.backend.course.infrastructure.persistence.LessonRepository lessons;
-  private final com.skillproof.backend.assignment.contract.AssignmentVersionBridge assignments;
-  private final CourseJpaRepository paths;
-  private final CourseModuleJpaRepository modules;
-  private final CourseResourceJpaRepository resources;
-  private final CourseContextRepository versions;
-  private final CompletionPolicyJpaRepository policies;
-  @org.springframework.beans.factory.annotation.Autowired private CourseReadinessService readiness;
-  private final CourseAccess access;
-  private final CourseMediaDependency media;
-  private final CourseAssessmentDependency assessments;
-
-  public CourseAuthoringService(
-      CourseJpaRepository p,
-      CourseModuleJpaRepository m,
-      CourseResourceJpaRepository r,
-      CourseContextRepository v,
-      CompletionPolicyJpaRepository cp,
-      CourseAccess a,
-      CourseMediaDependency md,
-      CourseAssessmentDependency ad,
-      com.skillproof.backend.course.infrastructure.persistence.LessonRepository lessons,
-      com.skillproof.backend.assignment.contract.AssignmentVersionBridge assignments) {
-    paths = p;
-    this.lessons = lessons;
-    this.assignments = assignments;
-    modules = m;
-    resources = r;
-    versions = v;
-    policies = cp;
-    access = a;
-    media = md;
-    assessments = ad;
-  }
-
-  private void recordAuth(UUID actor, UUID version) {
-    if (featureTaxonomy != null) {
-      versions.flush();
-      featureTaxonomy.update(
-          "insert into course_version_authorship(version_id,created_by,updated_by) values(?,?,?) on"
-              + " conflict(version_id) do update set"
-              + " updated_by=excluded.updated_by,updated_at=now()",
-          version,
-          actor,
-          actor);
-    }
-  }
-
-  private CourseEntity path(UUID id) {
-    return paths
-        .findById(id)
-        .orElseThrow(() -> new NotFoundException("COURSE_NOT_FOUND", "Course record not found"));
-  }
-
-  private CourseVersionEntity draftVersion(UUID id) {
-    var version =
-        versions
-            .findForUpdate(id)
-            .orElseThrow(
-                () ->
-                    new NotFoundException("COURSE_VERSION_NOT_FOUND", "Course version not found"));
-    entityManager.refresh(version, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-    if (!"DRAFT".equals(version.getStatus())) {
-      throw new com.skillproof.backend.common.exception.ConflictException(
-          "COURSE_VERSION_IMMUTABLE", "Published course versions cannot be edited");
-    }
-    version.invalidateReview();
-    return version;
-  }
-
-  public List<Map<String, Object>> owned(UUID actor, UUID org) {
-    access.organizer(actor, org);
-    return paths.findByOrganizationIdOrderByCreatedAtDesc(org).stream()
-        .map(
-            p ->
-                Map.<String, Object>of(
-                    "id",
-                    p.getId(),
-                    "organization_id",
-                    p.getOrganizationId(),
-                    "slug",
-                    p.getSlug(),
-                    "title",
-                    p.getTitle(),
-                    "summary",
-                    p.getSummary()))
-        .toList();
+  public CourseAuthoringService(CourseJdbcRepository repository, PermissionService permissions,
+      LessonContentInitializer lessonContent) {
+    this.repository = repository;
+    this.permissions = permissions;
+    this.lessonContent = lessonContent;
   }
 
   @Transactional
-  public Map<String, Object> create(
-      UUID actor, UUID org, String slug, String title, String summary) {
-    if (org == null) {
-      access.learner(actor);
-    } else {
-      access.create(actor, org);
+  public Map<String, Object> create(AuthenticatedActor actor, Map<String, Object> body) {
+    UUID organizationId = RequestValues.uuid(body, "organizationId", false);
+    if (organizationId != null) {
+      permissions.requireOrganizationAuthority(actor, organizationId, OrganizationAuthority.MANAGE_CONTENT);
     }
-    var p =
-        paths.save(
-            new CourseEntity(
-                UUID.randomUUID(),
-                org,
-                slug.toLowerCase(java.util.Locale.ROOT),
-                title.trim(),
-                summary.trim(),
-                actor,
-                Instant.now()));
-    var version =
-        versions.save(
-            new CourseVersionEntity(UUID.randomUUID(), p.getId(), 1, "DRAFT", Instant.now()));
-    policies.save(new CompletionPolicyEntity(version.getId(), true, false));
-    recordAuth(actor, version.getId());
-    return Map.of(
-        "id",
-        p.getId(),
-        "owner_id",
-        actor,
-        "slug",
-        p.getSlug(),
-        "title",
-        p.getTitle(),
-        "summary",
-        p.getSummary());
+    String slug = normalizeSlug(RequestValues.requiredText(body, "slug", 120));
+    UUID courseId = repository.createCourse(organizationId, actor.userId(), slug);
+    UUID cover = RequestValues.uuid(body, "coverMediaAssetId", false);
+    validateCover(cover, actor);
+    UUID versionId = createVersionRecord(courseId, body, cover);
+    return Map.of("courseId", courseId, "courseVersionId", versionId, "status", "DRAFT");
   }
 
   @Transactional
-  public Map<String, Object> updateCourse(UUID actor, UUID id, String title, String summary) {
-    var p = path(id);
-    access.manage(actor, p);
-    paths.findForUpdate(id).orElseThrow();
-    var draft =
-        versions
-            .findFirstByCourseIdAndStatusOrderByVersionNoDesc(id, "DRAFT")
-            .orElseThrow(
-                () ->
-                    new com.skillproof.backend.common.exception.ConflictException(
-                        "DRAFT_REQUIRED", "Create a draft before editing metadata"));
-    draft.invalidateReview();
-    p.edit(title.trim(), summary.trim());
-    return Map.of("id", p.getId(), "title", p.getTitle(), "summary", p.getSummary());
-  }
-
-  @Transactional
-  public Map<String, Object> cloneVersion(UUID a, UUID p) {
-    var path =
-        paths
-            .findForUpdate(p)
-            .orElseThrow(() -> new NotFoundException("COURSE_NOT_FOUND", "Path not found"));
-    access.manage(a, path);
-    var source =
-        versions
-            .findFirstByCourseIdAndStatusOrderByVersionNoDesc(p, "PUBLISHED")
-            .orElseThrow(
-                () ->
-                    new NotFoundException(
-                        "COURSE_VERSION_NOT_FOUND", "No published version to clone"));
-    var existing = versions.findFirstByCourseIdAndStatusOrderByVersionNoDesc(p, "DRAFT");
-    if (existing.isPresent()) {
-      return versionResponse(existing.get());
+  public void updateCourse(AuthenticatedActor actor, UUID courseId, Map<String,Object> body) {
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    String status = repository.courseStatusForUpdate(courseId);
+    if ("ARCHIVED".equals(status)) {
+      throw BusinessException.conflict("COURSE_ARCHIVED", "Archived courses cannot be edited");
     }
-    int next =
-        versions.findByCourseIdOrderByVersionNoDesc(p).stream()
-                .mapToInt(CourseVersionEntity::getVersionNo)
-                .max()
-                .orElse(0)
-            + 1;
-    var draft =
-        versions.save(new CourseVersionEntity(UUID.randomUUID(), p, next, "DRAFT", Instant.now()));
-    var sourcePolicy = policies.findById(source.getId()).orElseThrow();
-    var draftPolicy =
-        new CompletionPolicyEntity(
-            draft.getId(),
-            sourcePolicy.isRequireAllResources(),
-            sourcePolicy.isRequireOfficialAssessments());
-    policies.save(draftPolicy);
-    draft.configureOffer(
-        source.getAccessMode(), source.getPriceVnd(), source.getCertificationPriceVnd());
-    draft.configureMetadata(
-        source.getDomainTag(),
-        source.getDifficulty(),
-        source.getSkills(),
-        source.getPrerequisiteText());
-    var resourceMapping = new HashMap<UUID, UUID>();
-    var moduleMapping = new HashMap<UUID, UUID>();
-    var lessonMapping = new HashMap<UUID, UUID>();
-    for (var sourceModule : modules.findByVersionIdOrderByPosition(source.getId())) {
-      var draftModule =
-          modules.save(
-              new CourseModuleEntity(
-                  UUID.randomUUID(),
-                  draft.getId(),
-                  sourceModule.getPosition(),
-                  sourceModule.getTitle()));
-      moduleMapping.put(sourceModule.getId(), draftModule.getId());
-      for (var oldLesson : lessons.findByModuleIdOrderByPosition(sourceModule.getId())) {
-        var copy =
-            lessons.save(
-                new com.skillproof.backend.course.infrastructure.persistence.LessonEntity(
-                    UUID.randomUUID(),
-                    draftModule.getId(),
-                    oldLesson.getPosition(),
-                    oldLesson.getTitle(),
-                    oldLesson.getBody()));
-        lessonMapping.put(oldLesson.getId(), copy.getId());
+    String slug = normalizeSlug(RequestValues.requiredText(body, "slug", 120));
+    if (repository.slugInUse(slug, courseId)) {
+      throw BusinessException.conflict("COURSE_SLUG_IN_USE", "Another course already uses this slug");
+    }
+    try {
+      if (repository.updateCourseSlug(courseId, slug) != 1) {
+        throw BusinessException.conflict("COURSE_ARCHIVED", "Archived courses cannot be edited");
       }
-      for (var sourceResource : resources.findByModuleIdOrderByPosition(sourceModule.getId())) {
-        var cloned =
-            new CourseResourceEntity(
-                UUID.randomUUID(),
-                draftModule.getId(),
-                sourceResource.getPosition(),
-                sourceResource.getKind(),
-                sourceResource.getTitle(),
-                sourceResource.getBody(),
-                sourceResource.getUrl());
-        cloned.attachLesson(
-            lessonMapping.get(sourceResource.getLessonId()),
-            sourceResource.isRequiredForCompletion(),
-            sourceResource.isPreview());
-        cloned = resources.save(cloned);
-        resourceMapping.put(sourceResource.getId(), cloned.getId());
+    } catch (org.springframework.dao.DataIntegrityViolationException exception) {
+      throw BusinessException.conflict("COURSE_SLUG_IN_USE", "Another course already uses this slug");
+    }
+  }
+
+  @Transactional
+  public List<Map<String,Object>> replaceVersionSkills(AuthenticatedActor actor, UUID versionId,
+      CourseSkillsRequest request) {
+    Map<String,Object> version = repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor, (UUID) version.get("course_id"), CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    List<CourseSkillsRequest.Item> supplied = request.skills() == null ? List.of() : request.skills();
+    if (supplied.size() > 50) throw BusinessException.badRequest("TOO_MANY_COURSE_SKILLS", "A course version may have at most 50 skills");
+    java.util.Set<UUID> uniqueIds = new java.util.HashSet<>();
+    List<CourseSkillAssignment> assignments = new java.util.ArrayList<>();
+    for (CourseSkillsRequest.Item item : supplied) {
+      if (item == null || item.skillId() == null || !uniqueIds.add(item.skillId())) {
+        throw BusinessException.badRequest("INVALID_COURSE_SKILLS", "Each course skill must be unique and include a skillId");
       }
+      java.math.BigDecimal weight = item.weight() == null ? java.math.BigDecimal.ONE : item.weight();
+      if (weight.compareTo(new java.math.BigDecimal("0.01")) < 0 || weight.compareTo(new java.math.BigDecimal("100.00")) > 0 || weight.scale() > 2) {
+        throw BusinessException.badRequest("INVALID_COURSE_SKILL_WEIGHT", "Skill weight must be between 0.01 and 100.00 with at most two decimals");
+      }
+      assignments.add(new CourseSkillAssignment(item.skillId(), weight));
     }
-    assessments.clonePublishedAssessments(
-        source.getId(), draft.getId(), moduleMapping, lessonMapping);
-    assignments.cloneVersion(source.getId(), draft.getId(), moduleMapping, lessonMapping);
-    media.cloneResourceAssets(resourceMapping);
-    versions.flush();
-    modules.flush();
-    lessons.flush();
-    if (featureTaxonomy != null) {
-      featureTaxonomy.update(
-          "insert into course_skill select ?,skill_id,weight from course_skill where version_id=?",
-          draft.getId(),
-          source.getId());
-      for (var entry : moduleMapping.entrySet())
-        featureTaxonomy.update(
-            "update course_module target set objective=source.objective from course_module source"
-                + " where target.id=? and source.id=?",
-            entry.getValue(),
-            entry.getKey());
-      for (var entry : lessonMapping.entrySet())
-        featureTaxonomy.update(
-            "update course_lesson target set"
-                + " objective=source.objective,estimated_minutes=source.estimated_minutes from"
-                + " course_lesson source where target.id=? and source.id=?",
-            entry.getValue(),
-            entry.getKey());
+    if (!repository.allActiveSkillsExist(assignments.stream().map(CourseSkillAssignment::skillId).toList())) {
+      throw BusinessException.badRequest("COURSE_SKILL_NOT_FOUND", "Every course skill must reference an active skill");
     }
-    recordAuth(a, draft.getId());
-    return versionResponse(draft);
-  }
-
-  private Map<String, Object> versionResponse(CourseVersionEntity v) {
-    return Map.of(
-        "id",
-        v.getId(),
-        "course_id",
-        v.getCourseId(),
-        "version_no",
-        v.getVersionNo(),
-        "status",
-        v.getStatus());
-  }
-
-  @Transactional
-  public Map<String, Object> policy(UUID a, UUID i, boolean r, boolean q) {
-    var v = draftVersion(i);
-    access.manage(a, path(v.getCourseId()));
-    if (!r) {
-      throw new BadRequestException(
-          "RESOURCE_POLICY_REQUIRED",
-          "Required resources always participate in completion; use per-resource required flags");
-    }
-    var p = policies.findById(i).orElseThrow();
-    p.configure(r, q);
-    policies.save(p);
-    return Map.of("versionId", i, "requireAllResources", r, "requireOfficialAssessments", q);
-  }
-
-  @Transactional
-  public Map<String, Object> publish(UUID a, UUID i) {
-    var context =
-        versions
-            .findById(i)
-            .orElseThrow(
-                () ->
-                    new NotFoundException("COURSE_VERSION_NOT_FOUND", "Course version not found"));
-    paths.findForUpdate(context.getCourseId()).orElseThrow();
-    var v = versions.findForUpdate(i).orElseThrow();
-    entityManager.refresh(v, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-    if (!"DRAFT".equals(v.getStatus())) {
-      throw new com.skillproof.backend.common.exception.ConflictException(
-          "VERSION_IMMUTABLE", "Publish only a draft");
-    }
-    var course = path(v.getCourseId());
-    access.publish(a, course);
-    if (featureTaxonomy != null
-        && featureTaxonomy.queryForObject(
-                "select count(*) from course_skill where version_id=?", Integer.class, i)
-            == 0)
-      throw new BadRequestException(
-          "COURSE_SKILLS_REQUIRED", "Assign shared skill taxonomy before publication");
-    if (featureTaxonomy != null) {
-      Double weight =
-          featureTaxonomy.queryForObject(
-              "select coalesce(sum(weight),0) from course_skill where version_id=?",
-              Double.class,
-              i);
-      if (Math.abs(weight - 1.0) > 0.000001)
-        throw new BadRequestException("COURSE_SKILL_WEIGHTS", "Skill weights must sum to 1");
-    }
-    if (course.getOrganizationId() == null && !"APPROVED".equals(v.getReviewStatus())) {
-      throw new com.skillproof.backend.common.exception.ConflictException(
-          "COURSE_REVIEW_REQUIRED", "Community courses require administrator approval");
-    }
-    var issues = readiness.issues(i);
-    if (!issues.isEmpty()) {
-      var issue = issues.getFirst();
-      throw new BadRequestException(issue.get("code").toString(), issue.get("message").toString());
-    }
-    versions
-        .findFirstByCourseIdAndStatusOrderByVersionNoDesc(v.getCourseId(), "PUBLISHED")
-        .ifPresent(previous -> previous.archive());
-    versions.flush();
-    v.snapshot(course.getTitle(), course.getSummary());
-    v.publish();
-    journal.record(
-        a, course.getOrganizationId(), "COURSE_PUBLISHED", i, "Immutable course version published");
-    versions.saveAndFlush(v);
-    return Map.of("id", i, "status", "PUBLISHED");
-  }
-
-  public Map<String, Object> outline(UUID a, UUID i) {
-    var v =
-        versions
-            .findById(i)
-            .orElseThrow(
-                () ->
-                    new NotFoundException("COURSE_VERSION_NOT_FOUND", "Course version not found"));
-    if (!access.canReview(a)) {
-      access.manage(a, path(v.getCourseId()));
-    }
-    var policy =
-        policies
-            .findById(i)
-            .orElseThrow(
-                () ->
-                    new NotFoundException(
-                        "COMPLETION_POLICY_NOT_FOUND", "Completion policy not found"));
-    var moduleRows =
-        modules.findByVersionIdOrderByPosition(i).stream()
-            .map(
-                module ->
-                    Map.<String, Object>of(
-                        "id",
-                        module.getId(),
-                        "version_id",
-                        module.getVersionId(),
-                        "position",
-                        module.getPosition(),
-                        "title",
-                        module.getTitle(),
-                        "lessons",
-                        lessons.findByModuleIdOrderByPosition(module.getId()).stream()
-                            .map(
-                                l ->
-                                    Map.of(
-                                        "id",
-                                        l.getId(),
-                                        "moduleId",
-                                        l.getModuleId(),
-                                        "position",
-                                        l.getPosition(),
-                                        "title",
-                                        l.getTitle(),
-                                        "body",
-                                        l.getBody()))
-                            .toList(),
-                        "resources",
-                        resources.findByModuleIdOrderByPosition(module.getId()).stream()
-                            .map(
-                                resource -> {
-                                  var row = new java.util.LinkedHashMap<String, Object>();
-                                  row.put("id", resource.getId());
-                                  row.put("module_id", resource.getModuleId());
-                                  row.put("lesson_id", resource.getLessonId());
-                                  row.put("required", resource.isRequiredForCompletion());
-                                  row.put("preview", resource.isPreview());
-                                  row.put("position", resource.getPosition());
-                                  row.put("kind", resource.getKind());
-                                  row.put("title", resource.getTitle());
-                                  row.put("body", resource.getBody());
-                                  row.put("url", resource.getUrl());
-                                  return row;
-                                })
-                            .toList()))
-            .toList();
-    return Map.of(
-        "offer",
-        Map.of(
-            "accessMode",
-            v.getAccessMode(),
-            "priceVnd",
-            v.getPriceVnd(),
-            "certificationPriceVnd",
-            v.getCertificationPriceVnd()),
-        "version",
-        Map.of(
-            "id",
-            v.getId(),
-            "course_id",
-            v.getCourseId(),
-            "version_no",
-            v.getVersionNo(),
-            "title",
-            "DRAFT".equals(v.getStatus())
-                ? path(v.getCourseId()).getTitle()
-                : v.getPublishedTitle(),
-            "summary",
-            "DRAFT".equals(v.getStatus())
-                ? path(v.getCourseId()).getSummary()
-                : v.getPublishedSummary(),
-            "status",
-            v.getStatus()),
-        "modules",
-        moduleRows,
-        "policy",
-        Map.of(
-            "require_all_resources",
-            policy.isRequireAllResources(),
-            "require_official_assessments",
-            policy.isRequireOfficialAssessments()));
-  }
-
-  public List<Map<String, Object>> versions(UUID a, UUID p) {
-    var path = path(p);
-    access.manage(a, path);
-    return versions.findByCourseIdOrderByVersionNoDesc(p).stream()
-        .map(
-            v ->
-                Map.<String, Object>of(
-                    "id",
-                    v.getId(),
-                    "course_id",
-                    v.getCourseId(),
-                    "version_no",
-                    v.getVersionNo(),
-                    "status",
-                    v.getStatus()))
-        .toList();
-  }
-
-  public List<Map<String, Object>> contributed(UUID actor) {
-    access.learner(actor);
-    return paths.findByCreatedByOrderByCreatedAtDesc(actor).stream()
-        .filter(c -> c.getOrganizationId() == null)
-        .map(
-            c ->
-                Map.<String, Object>of(
-                    "id", c.getId(), "title", c.getTitle(), "summary", c.getSummary()))
-        .toList();
-  }
-
-  @Transactional
-  public Map<String, Object> configureOffer(
-      UUID actor, UUID versionId, String mode, long price, long certificationPrice) {
-    var version = draftVersion(versionId);
-    var course = path(version.getCourseId());
-    access.managePricing(actor, course);
-    if (!List.of("PUBLIC", "RESTRICTED").contains(mode)
-        || price < 0
-        || certificationPrice < 0
-        || price > 1_000_000_000L
-        || certificationPrice > 1_000_000_000L
-        || (price > 0 && price < 5000)
-        || (certificationPrice > 0 && certificationPrice < 5000)
-        || (course.getOrganizationId() == null && certificationPrice != 0)
-        || ("RESTRICTED".equals(mode) && (price != 0 || certificationPrice != 0))) {
-      throw new BadRequestException(
-          "OFFER_INVALID",
-          "Use PUBLIC prices of zero or 5000–1000000000 VND, or RESTRICTED with zero" + " prices");
-    }
-    version.configureOffer(mode, price, certificationPrice);
-    return Map.of(
-        "versionId",
-        versionId,
-        "accessMode",
-        mode,
-        "priceVnd",
-        price,
-        "certificationPriceVnd",
-        certificationPrice);
-  }
-
-  @Transactional
-  public Map<String, Object> submitReview(UUID actor, UUID versionId) {
-    var version = draftVersion(versionId);
-    var course = path(version.getCourseId());
-    access.manage(actor, course);
-    if (course.getOrganizationId() != null) {
-      throw new BadRequestException(
-          "COURSE_REVIEW", "Organization content uses organization approval");
-    }
-    version.submitReview();
-    return Map.of("versionId", versionId, "reviewStatus", version.getReviewStatus());
-  }
-
-  @Transactional
-  public Map<String, Object> review(UUID admin, UUID versionId, boolean approved, String reason) {
-    access.admin(admin);
-    var version =
-        versions
-            .findForUpdate(versionId)
-            .orElseThrow(() -> new NotFoundException("VERSION_NOT_FOUND", "Version not found"));
-    if (!"DRAFT".equals(version.getStatus()) || !"SUBMITTED".equals(version.getReviewStatus())) {
-      throw new com.skillproof.backend.common.exception.ConflictException(
-          "COURSE_REVIEW_STATE", "A submitted draft is required");
-    }
-    if (reason == null || reason.isBlank() || reason.length() > 1000) {
-      throw new BadRequestException("REVIEW_REASON", "Provide a review reason");
-    }
-    version.review(approved, reason.trim());
-    return Map.of("versionId", versionId, "reviewStatus", version.getReviewStatus());
-  }
-
-  public Map<String, Object> reviewOutline(UUID admin, UUID versionId) {
-    access.admin(admin);
-    var version = versions.findById(versionId).orElseThrow();
-    var course = path(version.getCourseId());
-    return outline(admin, versionId);
+    repository.replaceVersionSkills(versionId, assignments);
+    return repository.versionSkills(versionId);
   }
 
   @Transactional(readOnly = true)
-  public java.util.List<CourseVersionEntity> reviewQueue(UUID admin, int page, int size) {
-    access.admin(admin);
-    return versions.findByStatusAndReviewStatusOrderByCreatedAtAsc(
-        "DRAFT",
-        "SUBMITTED",
-        org.springframework.data.domain.PageRequest.of(
-            Math.max(page, 0), Math.min(Math.max(size, 1), 100)));
+  public List<Map<String,Object>> versionSkills(AuthenticatedActor actor, UUID versionId) {
+    Map<String,Object> version = repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor, (UUID) version.get("course_id"), CoursePermission.EDIT);
+    return repository.versionSkills(versionId);
+  }
+
+  @Transactional
+  public void archiveCourse(AuthenticatedActor actor, UUID courseId) {
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    String status = repository.courseStatusForUpdate(courseId);
+    if ("ARCHIVED".equals(status)) return;
+    if (!List.of("DRAFT", "PUBLISHED", "REJECTED").contains(status)) {
+      throw BusinessException.conflict("COURSE_STATUS_LOCKED", "A course under review cannot be archived");
+    }
+    if (repository.archiveCourse(courseId) != 1) {
+      throw BusinessException.conflict("COURSE_STATUS_CHANGED", "Course status changed; reload and retry");
+    }
+  }
+
+  @Transactional
+  public Map<String, Object> createVersion(AuthenticatedActor actor, UUID courseId, Map<String, Object> body) {
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    UUID cover = RequestValues.uuid(body, "coverMediaAssetId", false);
+    validateCover(cover, actor);
+    UUID versionId = createVersionRecord(courseId, body, cover);
+    return Map.of("courseVersionId", versionId, "status", "DRAFT");
+  }
+
+  @Transactional
+  public UUID createModule(AuthenticatedActor actor, UUID versionId, Map<String, Object> body) {
+    Map<String, Object> version = repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor, (UUID) version.get("course_id"), CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    return repository.createModule(versionId,
+        (int) RequestValues.longValue(body, "position", 1, 1, Integer.MAX_VALUE),
+        RequestValues.requiredText(body, "title", 200),
+        RequestValues.optionalText(body, "description", 10000));
+  }
+
+  @Transactional
+  public Map<String, Object> createLesson(AuthenticatedActor actor, UUID moduleId, Map<String, Object> body) {
+    UUID initialResource = RequestValues.uuid(body, "libraryResourceId", false);
+    String initialLabel = RequestValues.optionalText(body, "resourceLabel", 200);
+    boolean hasQuiz = body.get("initialQuiz") != null;
+    boolean hasAssignment = body.get("initialAssignment") != null;
+    if (initialResource == null && initialLabel == null && !hasQuiz && !hasAssignment) {
+      throw BusinessException.badRequest("LESSON_CONTENT_REQUIRED", "Provide an initial resource, quiz, or assignment");
+    }
+    if (initialResource != null && !repository.usableLibraryResource(initialResource, actor.userId())) {
+      throw BusinessException.forbidden("RESOURCE_NOT_USABLE", "Lesson resources must be published and public or authored by you");
+    }
+    UUID versionId = (UUID) repository.getVersionByModule(moduleId).get("course_version_id");
+    UUID courseId = (UUID) repository.getVersion(versionId).get("course_id");
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    UUID lessonId = repository.createLesson(moduleId,
+        (int) RequestValues.longValue(body, "position", 1, 1, Integer.MAX_VALUE),
+        RequestValues.requiredText(body, "title", 200), RequestValues.optionalText(body, "body", 100000),
+        RequestValues.bool(body, "requiredForCompletion", true), initialResource, initialLabel);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("id", lessonId);
+    result.putAll(lessonContent.initialize(actor, lessonId, versionId, body));
+    return result;
+  }
+
+  @Transactional
+  public void addResource(AuthenticatedActor actor, UUID lessonId, Map<String, Object> body) {
+    Map<String, Object> context = repository.getLessonContext(lessonId);
+    permissions.requireCoursePermission(actor, (UUID) context.get("course_id"), CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID) context.get("course_version_id"));
+    UUID resourceId = RequestValues.uuid(body, "libraryResourceId", false);
+    if (resourceId != null && !repository.usableLibraryResource(resourceId, actor.userId())) {
+      throw BusinessException.forbidden("RESOURCE_NOT_USABLE", "Lesson resources must be published and public or authored by you");
+    }
+    repository.addLessonResource(lessonId, resourceId, RequestValues.optionalText(body, "resourceLabel", 200),
+        (int) RequestValues.longValue(body, "position", 1, 1, Integer.MAX_VALUE),
+        RequestValues.bool(body, "requiredForCompletion", true));
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String,Object>> myCourses(AuthenticatedActor actor) {
+    return repository.authoringCourses(actor.userId(), actor.role() == com.skillproof.backend.identity.domain.UserRole.ADMIN);
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String,Object> authoringDetail(AuthenticatedActor actor, UUID courseId) {
+    permissions.requireCoursePermission(actor, courseId, CoursePermission.EDIT);
+    Map<String,Object> result = new LinkedHashMap<>();
+    result.put("course", repository.authoringCourse(courseId));
+    result.put("versions",repository.authoringVersions(courseId));
+    Map<String,Object> structure=new LinkedHashMap<>();
+    structure.put("modules",repository.authoringModules(courseId));
+    structure.put("courseVersionSkills", repository.authoringVersions(courseId).stream()
+        .flatMap(v -> repository.versionSkills((UUID) v.get("id")).stream()).toList());
+    structure.put("lessons",repository.authoringLessons(courseId));
+    structure.put("lessonResources",repository.authoringResources(courseId));
+    structure.put("lessonQuizzes",repository.authoringLessonQuizzes(courseId));
+    structure.put("lessonQuizQuestions",repository.authoringLessonQuizQuestions(courseId));
+    structure.put("questionOptions",repository.authoringQuestionOptions(courseId));
+    structure.put("assignments",repository.authoringAssignments(courseId));
+    structure.put("assignmentRubricCriteria",repository.authoringAssignmentRubric(courseId));
+    result.put("structure",structure);
+    return result;
+  }
+
+  @Transactional
+  public void updateVersion(AuthenticatedActor actor, UUID versionId, Map<String,Object> body) {
+    Map<String,Object> version = repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor, (UUID) version.get("course_id"), CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    String title = body.containsKey("title") ? RequestValues.requiredText(body,"title",200) : String.valueOf(version.get("title"));
+    String summary = body.containsKey("summary") ? RequestValues.optionalText(body,"summary",2000) : (String) version.get("summary");
+    String description = body.containsKey("description") ? RequestValues.optionalText(body,"description",100000) : (String) version.get("description");
+    UUID cover = body.containsKey("coverMediaAssetId") ? RequestValues.uuid(body,"coverMediaAssetId",false) : (UUID) version.get("cover_media_asset_id");
+    if (body.containsKey("coverMediaAssetId")) validateCover(cover,actor);
+    Integer learningDays = optionalPositiveInt(body,"learningDurationDays",version.get("learning_duration_days"));
+    Integer certificationDays = optionalPositiveInt(body,"certificationDeadlineDays",version.get("certification_deadline_days"));
+    int completionPercent = (int) RequestValues.longValue(body,"completionMinLessonPercent",((Number)version.get("completion_min_lesson_percent")).longValue(),0,100);
+    boolean certificateEnabled = RequestValues.bool(body,"certificateEnabled",(Boolean)version.get("certificate_enabled"));
+    long price = RequestValues.longValue(body,"priceMinor",((Number)version.get("price_minor")).longValue(),0,Long.MAX_VALUE);
+    String currency = body.containsKey("currency") ? currency(body) : String.valueOf(version.get("currency")).trim();
+    repository.updateVersion(versionId,title,summary,description,cover,learningDays,certificationDays,completionPercent,certificateEnabled,price,currency);
+  }
+
+  @Transactional
+  public void deleteDraftVersion(AuthenticatedActor actor,UUID versionId) {
+    Map<String,Object> version=repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor,(UUID)version.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    repository.deleteDraftVersion(versionId);
+  }
+
+  @Transactional
+  public void updateModule(AuthenticatedActor actor,UUID moduleId,Map<String,Object> body) {
+    Map<String,Object> context=repository.getModuleContext(moduleId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    repository.updateModule(moduleId,RequestValues.requiredText(body,"title",200),RequestValues.optionalText(body,"description",10000));
+  }
+
+  @Transactional
+  public void deleteModule(AuthenticatedActor actor,UUID moduleId) {
+    Map<String,Object> context=repository.getModuleContext(moduleId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    repository.deleteModule(moduleId);
+  }
+
+  @Transactional
+  public void updateLesson(AuthenticatedActor actor,UUID lessonId,Map<String,Object> body) {
+    Map<String,Object> context=repository.getLessonContext(lessonId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    repository.updateLesson(lessonId,RequestValues.requiredText(body,"title",200),RequestValues.optionalText(body,"body",100000),RequestValues.bool(body,"requiredForCompletion",true));
+  }
+
+  @Transactional
+  public void deleteLesson(AuthenticatedActor actor,UUID lessonId) {
+    Map<String,Object> context=repository.getLessonContext(lessonId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    repository.deleteLesson(lessonId);
+  }
+
+  @Transactional
+  public void updateLessonResource(AuthenticatedActor actor,UUID resourceLinkId,Map<String,Object> body) {
+    Map<String,Object> context=repository.getLessonResourceContext(resourceLinkId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    UUID resourceId=body.containsKey("libraryResourceId")?RequestValues.uuid(body,"libraryResourceId",false):(UUID)context.get("library_resource_id");
+    String label=body.containsKey("resourceLabel")?RequestValues.optionalText(body,"resourceLabel",200):(String)context.get("resource_label");
+    if(resourceId==null&&label==null)throw BusinessException.badRequest("LESSON_RESOURCE_REQUIRED","Provide a libraryResourceId or resourceLabel");
+    if(resourceId!=null&&!repository.usableLibraryResource(resourceId,actor.userId()))throw BusinessException.forbidden("RESOURCE_NOT_USABLE","Lesson resources must be published and public or authored by you");
+    boolean required=RequestValues.bool(body,"requiredForCompletion",(Boolean)context.get("required_for_completion"));
+    repository.updateLessonResource(resourceLinkId,resourceId,label,required);
+  }
+
+  @Transactional
+  public void deleteLessonResource(AuthenticatedActor actor,UUID resourceLinkId) {
+    Map<String,Object> context=repository.getLessonResourceContext(resourceLinkId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    if(!repository.lessonHasOtherContent((UUID)context.get("lesson_id"),resourceLinkId))
+      throw BusinessException.conflict("LESSON_CONTENT_REQUIRED","A lesson must retain at least one resource, quiz, or assignment");
+    repository.deleteLessonResource(resourceLinkId);
+  }
+
+  @Transactional
+  public void reorderModules(AuthenticatedActor actor, UUID versionId, List<UUID> orderedIds) {
+    Map<String,Object> version=repository.getVersion(versionId);
+    permissions.requireCoursePermission(actor,(UUID)version.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion(versionId);
+    requireExactOrder(repository.moduleIds(versionId),orderedIds,"moduleIds");
+    repository.reorderModules(versionId,orderedIds);
+  }
+
+  @Transactional
+  public void reorderLessons(AuthenticatedActor actor, UUID moduleId, List<UUID> orderedIds) {
+    Map<String,Object> context=repository.getModuleContext(moduleId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    requireExactOrder(repository.lessonIds(moduleId),orderedIds,"lessonIds");
+    repository.reorderLessons(moduleId,orderedIds);
+  }
+
+  @Transactional
+  public void reorderLessonResources(AuthenticatedActor actor, UUID lessonId, List<UUID> orderedIds) {
+    Map<String,Object> context=repository.getLessonContext(lessonId);
+    permissions.requireCoursePermission(actor,(UUID)context.get("course_id"),CoursePermission.EDIT);
+    repository.ensureEditableVersion((UUID)context.get("course_version_id"));
+    requireExactOrder(repository.resourceLinkIds(lessonId),orderedIds,"resourceLinkIds");
+    repository.reorderLessonResources(lessonId,orderedIds);
+  }
+
+  private void requireExactOrder(List<UUID> existing,List<UUID> requested,String field) {
+    CourseOrderValidator.requireExactPermutation(existing,requested,field);
+  }
+
+  private Integer optionalPositiveInt(Map<String,Object> body,String key,Object oldValue) {
+    if(!body.containsKey(key))return oldValue==null?null:((Number)oldValue).intValue();
+    if(body.get(key)==null)return null;
+    return (int)RequestValues.longValue(body,key,0,1,Integer.MAX_VALUE);
+  }
+
+  private String normalizeSlug(String raw) {
+    String slug = raw.trim().toLowerCase(java.util.Locale.ROOT);
+    if (!slug.matches("[a-z0-9]+(?:-[a-z0-9]+)*")) {
+      throw BusinessException.badRequest("INVALID_COURSE_SLUG",
+          "Slug must contain lowercase letters, numbers, and single hyphens");
+    }
+    return slug;
+  }
+
+  private UUID createVersionRecord(UUID courseId, Map<String, Object> body, UUID cover) {
+    return repository.createVersion(courseId, RequestValues.requiredText(body, "title", 200),
+        RequestValues.optionalText(body, "summary", 2000), RequestValues.optionalText(body, "description", 100000), cover,
+        intOrNull(body, "learningDurationDays"), intOrNull(body, "certificationDeadlineDays"),
+        (int) RequestValues.longValue(body, "completionMinLessonPercent", 100, 0, 100),
+        RequestValues.bool(body, "certificateEnabled", false), RequestValues.longValue(body, "priceMinor", 0, 0, Long.MAX_VALUE),
+        currency(body));
+  }
+
+  private void validateCover(UUID cover, AuthenticatedActor actor) {
+    if (cover != null && !repository.usableImage(cover, actor.userId())) {
+      throw BusinessException.forbidden("MEDIA_NOT_USABLE", "Course cover must be owned by you or public and available");
+    }
+  }
+
+  private Integer intOrNull(Map<String, Object> body, String key) {
+    long value = RequestValues.longValue(body, key, -1, 1, Integer.MAX_VALUE);
+    return value == -1 ? null : (int) value;
+  }
+
+  private String currency(Map<String, Object> body) {
+    String raw = RequestValues.optionalText(body, "currency", 3);
+    String value = raw == null ? "VND" : raw.toUpperCase(java.util.Locale.ROOT);
+    if (!value.matches("[A-Z]{3}")) throw BusinessException.badRequest("INVALID_CURRENCY", "currency must be a three-letter code");
+    return value;
   }
 }

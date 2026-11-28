@@ -1,0 +1,57 @@
+{
+  "dataset": "OULAD",
+  "split": {
+    "validation_train_before": "2014B",
+    "validation_period": "2014B",
+    "test_train_before": "2014J",
+    "test_period": "2014J"
+  },
+  "relevance": "next-period module registration not previously seen by the learner",
+  "candidate_count": 7,
+  "weights_selected_on_validation": {
+    "content": 1.0,
+    "collaborative": 0.0,
+    "popularity": 0.0
+  },
+  "content_based_baseline": {
+    "evaluated_learners": 861,
+    "precision": {
+      "@1": 0.003484,
+      "@3": 0.220286,
+      "@5": 0.192334
+    },
+    "recall": {
+      "@1": 0.003484,
+      "@3": 0.657956,
+      "@5": 0.957027
+    },
+    "ndcg": {
+      "@1": 0.003484,
+      "@3": 0.414087,
+      "@5": 0.542856
+    }
+  },
+  "hybrid_ranker": {
+    "evaluated_learners": 861,
+    "precision": {
+      "@1": 0.003484,
+      "@3": 0.220286,
+      "@5": 0.192334
+    },
+    "recall": {
+      "@1": 0.003484,
+      "@3": 0.657956,
+      "@5": 0.957027
+    },
+    "ndcg": {
+      "@1": 0.003484,
+      "@3": 0.414087,
+      "@5": 0.542856
+    }
+  },
+  "limitations": [
+    "OULAD contains only seven anonymized module codes and sparse metadata; results are a reproducible method benchmark, not a claim of production-scale course diversity.",
+    "Learners without historical registrations are excluded from personalized metrics and use the popularity fallback.",
+    "Course identifiers are excluded from content features to avoid identity leakage; available metadata features are presentation duration and assessment types/counts."
+  ]
+}

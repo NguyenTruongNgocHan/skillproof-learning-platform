@@ -1,0 +1,19 @@
+{
+  "dataset": "Open University Learning Analytics Dataset (OULAD)",
+  "source_url": "https://archive.ics.uci.edu/static/public/349/open+university+learning+analytics+dataset.zip",
+  "license": "CC BY 4.0; attribute the original OULAD authors and Open University",
+  "preparation": "studentRegistration + courses + assessments; student IDs are SHA-256 pseudonyms; no demographics or answers exported",
+  "presentation_order": {
+    "2013B": 1,
+    "2013J": 2,
+    "2014B": 3,
+    "2014J": 4
+  },
+  "interaction_rows": 32593,
+  "learner_count": 28785,
+  "course_count": 7,
+  "files": [
+    "course_interactions.csv",
+    "course_catalog.csv"
+  ]
+}

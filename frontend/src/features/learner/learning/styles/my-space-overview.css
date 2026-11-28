@@ -1,0 +1,288 @@
+.my-learning-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 28px;
+}
+.my-learning-overview article {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--surface);
+}
+.my-learning-overview article > span {
+  color: var(--muted);
+  font-size: 0.77rem;
+  font-weight: 700;
+}
+.my-learning-overview article > strong {
+  font-size: 1.8rem;
+  line-height: 1;
+  color: var(--primary, #ff4081);
+}
+.my-learning-overview article > small {
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+@media (max-width: 650px) {
+  .my-learning-overview {
+    grid-template-columns: 1fr;
+  }
+  .my-learning-overview article {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .my-learning-overview article > strong {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .my-learning-overview article > small {
+    max-width: 90%;
+  }
+}
+.my-learning-progress {
+  margin: 0 0 30px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
+.my-learning-progress > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.my-learning-progress > header span {
+  color: var(--primary, #ff4081);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.my-learning-progress h2 {
+  margin: 5px 0;
+  font-size: 1.32rem;
+}
+.my-learning-progress > header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.my-learning-progress > header a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.my-learning-progress__rows {
+  display: grid;
+  gap: 13px;
+}
+.my-learning-progress__row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(120px, 1.45fr) 44px;
+  align-items: center;
+  gap: 8px 14px;
+}
+.my-learning-progress__title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.my-learning-progress__title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+}
+.my-learning-progress__title small,
+.my-learning-progress__detail {
+  color: var(--muted);
+  font-size: 0.71rem;
+}
+.my-learning-progress__track {
+  height: 9px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted) 15%, var(--surface));
+}
+.my-learning-progress__track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff4081, #ff8db6);
+  transition: width 0.3s ease;
+}
+.my-learning-progress__row > b {
+  color: var(--primary, #ff4081);
+  font-size: 0.8rem;
+  text-align: right;
+}
+.my-learning-progress__detail {
+  grid-column: 2/4;
+  margin-top: -5px;
+}
+@media (max-width: 650px) {
+  .my-learning-progress {
+    padding: 16px;
+  }
+  .my-learning-progress > header {
+    display: grid;
+  }
+  .my-learning-progress__row {
+    grid-template-columns: minmax(0, 1fr) 42px;
+    gap: 7px 10px;
+  }
+  .my-learning-progress__track {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .my-learning-progress__row > b {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .my-learning-progress__detail {
+    grid-column: 1/3;
+    margin: 0;
+  }
+}
+.my-learning-mix {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) minmax(180px, 0.7fr);
+  align-items: center;
+  gap: 22px;
+  margin: 0 0 28px;
+  padding: 19px 22px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+.my-learning-mix__chart {
+  display: grid;
+  place-items: center;
+  width: 126px;
+  height: 126px;
+  margin: auto;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--primary, #ff4081) var(--completed-share),
+    color-mix(in srgb, var(--muted) 15%, var(--surface)) 0
+  );
+}
+.my-learning-mix__chart > div {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.my-learning-mix__chart strong {
+  font-size: 1.35rem;
+  line-height: 1.1;
+  color: var(--fg);
+}
+.my-learning-mix__chart small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.67rem;
+}
+.my-learning-mix__eyebrow {
+  margin: 0 0 4px;
+  color: var(--primary, #ff4081);
+  font-size: 0.64rem;
+  font-weight: 850;
+  letter-spacing: 0.11em;
+}
+.my-learning-mix__legend h2 {
+  margin: 0;
+  font-size: 1.02rem;
+}
+.my-learning-mix__legend > p:not(.my-learning-mix__eyebrow) {
+  margin: 5px 0 10px;
+  color: var(--muted);
+  font-size: 0.73rem;
+  line-height: 1.5;
+}
+.my-learning-mix__legend > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 17px;
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+.my-learning-mix__legend > div strong {
+  color: var(--fg);
+  font-size: 0.82rem;
+}
+.my-learning-mix__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff8bb5;
+}
+.my-learning-mix__dot.is-complete {
+  background: #15966b;
+}
+.my-learning-mix__note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+.my-learning-mix__note svg {
+  flex: 0 0 auto;
+  color: var(--primary);
+}
+@media (max-width: 760px) {
+  .my-learning-mix {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 14px;
+    padding: 16px;
+  }
+  .my-learning-mix__chart {
+    width: 104px;
+    height: 104px;
+  }
+  .my-learning-mix__chart > div {
+    width: 78px;
+    height: 78px;
+  }
+  .my-learning-mix__note {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 450px) {
+  .my-learning-mix {
+    grid-template-columns: 1fr;
+  }
+  .my-learning-mix__legend {
+    text-align: center;
+  }
+  .my-learning-mix__legend > div {
+    margin: 0 6px;
+  }
+  .my-learning-mix__chart {
+    width: 116px;
+    height: 116px;
+  }
+  .my-learning-mix__chart > div {
+    width: 88px;
+    height: 88px;
+  }
+}

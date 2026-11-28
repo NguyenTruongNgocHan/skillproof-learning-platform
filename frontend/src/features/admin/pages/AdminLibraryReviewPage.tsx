@@ -1,10 +1,11 @@
+import { t as tr, useLocale as useUiLocale } from "@/locales/index"
 import AdminPageHeader from "../components/AdminPageHeader"
 import { useCallback, useState } from "react"
-import AppShell from "@/shared/components/layout/AppShell"
-import MediaPanel from "@/features/media/components/MediaPanel"
-import { libraryApi } from "@/features/library/api/libraryApi"
-import { useRemote, useAction } from "@/shared/hooks/useRemote"
-import { RemoteState, ActionNotice } from "@/shared/ui/RemoteState"
+import AppShell from "@/layouts/AppShell"
+import MediaPanel from "@/features/shared/media/components/MediaPanel"
+import { libraryApi } from "@/features/shared/library/api/libraryApi"
+import { useRemote, useAction } from "@/hooks/useRemote"
+import { RemoteState, ActionNotice } from "@/components/ui/RemoteState"
 import AdminTable, { type Column } from "../components/AdminTable"
 import AdminDialog from "../components/AdminDialog"
 import "../styles/admin-console.css"
@@ -23,6 +24,8 @@ const columns: Column<Resource>[] = [
   },
 ]
 export default function AdminLibraryReviewPage() {
+  useUiLocale()
+
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState("")
   const [reason, setReason] = useState("")
@@ -54,9 +57,9 @@ export default function AdminLibraryReviewPage() {
     <AppShell>
       <section className="adm-page">
         <AdminPageHeader
-          eyebrow="Learning governance"
-          title="Resource review"
-          description="Inspect learning content, media and metadata before publishing."
+          eyebrow={tr("Learning governance")}
+          title={tr("Resource review")}
+          description={tr("Inspect learning content, media and metadata before publishing.")}
         />
         <RemoteState {...queue} retry={queue.reload} />
         <ActionNotice {...action} />
@@ -68,31 +71,31 @@ export default function AdminLibraryReviewPage() {
           serverPage={page}
           serverNext={(queue.data?.length || 0) === 20}
           onServerPage={setPage}
-          empty="No pending resources."
+          empty={tr("No pending resources.")}
         />
         {selected && (
           <AdminDialog
-            title={detail.data?.title || "Resource review"}
+            title={detail.data?.title || tr("Resource review")}
             subtitle={selected}
             onClose={() => setSelected("")}
             footer={
               <>
                 <button className="adm-btn" onClick={() => setSelected("")}>
-                  Close
+                  {tr("Close")}
                 </button>
                 <button
                   className="adm-btn"
                   disabled={action.busy || !reason.trim()}
                   onClick={() => void decide(false)}
                 >
-                  Reject
+                  {tr("Reject")}
                 </button>
                 <button
                   className="adm-btn adm-btn-primary"
                   disabled={action.busy || !reason.trim()}
                   onClick={() => void decide(true)}
                 >
-                  Approve
+                  {tr("Approve")}
                 </button>
               </>
             }
@@ -101,7 +104,7 @@ export default function AdminLibraryReviewPage() {
             {detail.data && (
               <div className="adm-dialog-grid">
                 <section className="adm-panel">
-                  <h3>Resource content</h3>
+                  <h3>{tr("Resource content")}</h3>
                   <p className="adm-muted">{detail.data.summary}</p>
                   <div
                     style={{
@@ -114,22 +117,23 @@ export default function AdminLibraryReviewPage() {
                     {detail.data.body}
                   </div>
                   <p className="adm-muted">
-                    {detail.data.priceVnd.toLocaleString("vi-VN")} VND · {detail.data.accessMode}
+                    {detail.data.priceVnd.toLocaleString("vi-VN")} {tr("VND ·")}
+                    {detail.data.accessMode}
                   </p>
                   <MediaPanel scope="LIBRARY" target={detail.data.id} />
                 </section>
                 <section className="adm-panel">
-                  <h3>Review decision</h3>
+                  <h3>{tr("Review decision")}</h3>
                   <p className="adm-muted">
-                    Assess clarity, completeness, content quality and policy compliance.
+                    {tr("Assess clarity, completeness, content quality and policy compliance.")}
                   </p>
                   <textarea
                     className="adm-review-note"
-                    aria-label="Resource review reason"
+                    aria-label={tr("Resource review reason")}
                     value={reason}
                     maxLength={1000}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="Required reason…"
+                    placeholder={tr("Required reason…")}
                   />
                 </section>
               </div>

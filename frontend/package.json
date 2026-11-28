@@ -8,13 +8,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "format": "prettier --write src public *.ts *.json *.js",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
     "format:check": "prettier --check src public *.ts *.json *.js",
     "lint": "eslint src public",
-    "check:architecture": "node scripts/check-architecture.mjs"
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "check:api-contract": "node scripts/check-api-contract.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.0",
@@ -43,5 +44,8 @@
     "typescript-eslint": "^8.71.1",
     "vite": "^8.0.5",
     "vitest": "^5.0.0"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   }
 }

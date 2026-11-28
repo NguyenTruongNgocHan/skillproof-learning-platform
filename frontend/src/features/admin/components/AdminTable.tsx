@@ -1,3 +1,4 @@
+import { t as tr, useLocale as useUiLocale } from "@/locales/index"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Search, RotateCcw, ChevronLeft, ChevronRight, ArrowDownUp, ListFilter } from "lucide-react"
 export type Column<T> = {
@@ -32,6 +33,8 @@ export default function AdminTable<T extends { id: string }>({
   onServerPage,
   filters = [],
 }: Props<T>) {
+  useUiLocale()
+
   const [query, setQuery] = useState("")
   const [sort, setSort] = useState("")
   const [direction, setDirection] = useState<"asc" | "desc">("asc")
@@ -95,8 +98,8 @@ export default function AdminTable<T extends { id: string }>({
           <label className="adm-search">
             <Search size={17} />
             <input
-              aria-label="Search records"
-              placeholder="Search by name, ID, or keyword..."
+              aria-label={tr("Search records")}
+              placeholder={tr("Search by name, ID, or keyword...")}
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value)
@@ -109,11 +112,11 @@ export default function AdminTable<T extends { id: string }>({
               <>
                 <ListFilter size={16} />
                 <select
-                  aria-label="Filter field"
+                  aria-label={tr("Filter field")}
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 >
-                  <option value="">All categories</option>
+                  <option value="">{tr("All categories")}</option>
                   {filters.map((f) => (
                     <option key={f.key} value={f.key}>
                       {f.label}
@@ -122,14 +125,14 @@ export default function AdminTable<T extends { id: string }>({
                 </select>
                 {filter && (
                   <select
-                    aria-label="Filter value"
+                    aria-label={tr("Filter value")}
                     value={selectedValue}
                     onChange={(e) => {
                       setSelectedValue(e.target.value)
                       setPage(0)
                     }}
                   >
-                    <option value="">All values</option>
+                    <option value="">{tr("All values")}</option>
                     {choices.map((c) => (
                       <option key={c}>{c}</option>
                     ))}
@@ -139,14 +142,14 @@ export default function AdminTable<T extends { id: string }>({
             )}
             <ArrowDownUp size={15} />
             <select
-              aria-label="Sort by"
+              aria-label={tr("Sort by")}
               value={sort}
               onChange={(e) => {
                 setSort(e.target.value)
                 setPage(0)
               }}
             >
-              <option value="">Default order</option>
+              <option value="">{tr("Default order")}</option>
               {columns
                 .filter((c) => c.sortValue)
                 .map((c) => (
@@ -160,11 +163,11 @@ export default function AdminTable<T extends { id: string }>({
                 className="adm-btn adm-btn-quiet"
                 onClick={() => setDirection((v) => (v === "asc" ? "desc" : "asc"))}
               >
-                {direction === "asc" ? "↑ Asc" : "↓ Desc"}
+                {direction === "asc" ? tr("↑ Asc") : tr("↓ Desc")}
               </button>
             )}
             <button className="adm-btn adm-btn-quiet" onClick={reset}>
-              <RotateCcw size={15} /> Reset
+              <RotateCcw size={15} /> {tr("Reset")}
             </button>
           </div>
         </div>
@@ -176,7 +179,7 @@ export default function AdminTable<T extends { id: string }>({
               {columns.map((c) => (
                 <th key={c.key}>{c.label}</th>
               ))}
-              <th>Actions</th>
+              <th>{tr("Actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -204,7 +207,7 @@ export default function AdminTable<T extends { id: string }>({
                       onOpen(r)
                     }}
                   >
-                    View details
+                    {tr("View details")}
                   </button>
                 </td>
               </tr>
@@ -213,10 +216,10 @@ export default function AdminTable<T extends { id: string }>({
         </table>
         {!visible.length && (
           <div className="adm-empty">
-            <strong>No matching records</strong>
+            <strong>{tr("No matching records")}</strong>
             <span>{empty}</span>
             <button className="adm-btn" onClick={reset}>
-              Clear filters
+              {tr("Clear filters")}
             </button>
           </div>
         )}
@@ -229,7 +232,7 @@ export default function AdminTable<T extends { id: string }>({
         </span>
         <div className="adm-pagination">
           <button
-            aria-label="Previous page"
+            aria-label={tr("Previous page")}
             className="adm-icon-button"
             disabled={server ? serverPage === 0 : page === 0}
             onClick={() =>
@@ -240,7 +243,7 @@ export default function AdminTable<T extends { id: string }>({
           </button>
           <span className="adm-page-number">{server ? serverPage + 1 : current + 1}</span>
           <button
-            aria-label="Next page"
+            aria-label={tr("Next page")}
             className="adm-icon-button"
             disabled={server ? !serverNext : page >= pages - 1}
             onClick={() =>

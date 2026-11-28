@@ -1,10 +1,12 @@
-import type { CourseOutline } from "@/features/course/types/course.types"
+import { t as tr, useLocale as useUiLocale } from "@/locales/index"
+import type { CourseOutline } from "@/features/shared/course/types/course.types"
 import CourseReviewOutline from "../components/CourseReviewOutline"
 import AdminPageHeader from "../components/AdminPageHeader"
 import AdminStatusBadge from "../components/AdminStatusBadge"
 import { useCallback, useEffect, useState } from "react"
-import AppShell from "@/shared/components/layout/AppShell"
-import { apiClient } from "@/shared/api/apiClient"
+import AppShell from "@/layouts/AppShell"
+import { apiClient } from "@/api/client/apiClient"
+import { courseApi } from "@/features/shared/course/api/courseApi"
 import AdminTable, { type Column } from "../components/AdminTable"
 import AdminDialog from "../components/AdminDialog"
 import "../styles/admin-console.css"
@@ -13,7 +15,7 @@ type Version = {
   courseId: string
   versionNo: number
   reviewStatus: string
-  publishedTitle?: string
+  title?: string
   createdAt?: string
 }
 const columns: Column<Version>[] = [
@@ -22,11 +24,11 @@ const columns: Column<Version>[] = [
     label: "Course",
     render: (r) => (
       <>
-        <span className="adm-primary-cell">{r.publishedTitle || `Course ${r.courseId}`}</span>
+        <span className="adm-primary-cell">{r.title || `Course ${r.courseId}`}</span>
         <span className="adm-secondary-cell">{r.courseId}</span>
       </>
     ),
-    sortValue: (r) => r.publishedTitle || r.courseId,
+    sortValue: (r) => r.title || r.courseId,
   },
   {
     key: "version",
@@ -48,6 +50,8 @@ const columns: Column<Version>[] = [
   },
 ]
 export default function AdminCourseReviewPage() {
+  useUiLocale()
+
   const [rows, setRows] = useState<Version[]>([])
   const [selected, setSelected] = useState<Version | null>(null)
   const [outline, setOutline] = useState<CourseOutline | null>(null)
@@ -58,8 +62,15 @@ export default function AdminCourseReviewPage() {
   const [refresh, setRefresh] = useState(0)
   const load = useCallback(() => {
     apiClient
-      .get<Version[]>(`/admin/course-versions?page=${page}&size=20`)
-      .then(setRows)
+      .get<Record<string, unknown>[]>(`/admin/course-version-review-queue`)
+      .then((items) => setRows(items.slice(page * 20, (page + 1) * 20).map((item) => ({
+        id: String(item.course_version_id ?? item.id ?? ""),
+        courseId: String(item.course_id ?? ""),
+        versionNo: Number(item.version_no ?? 0),
+        reviewStatus: "PENDING_REVIEW",
+        title: typeof item.title === "string" ? item.title : undefined,
+        createdAt: typeof item.created_at === "string" ? item.created_at : undefined,
+      }))))
       .catch((e) => setError(e instanceof Error ? e.message : "Cannot load courses"))
   }, [page])
   useEffect(() => {
@@ -70,8 +81,7 @@ export default function AdminCourseReviewPage() {
     setOutline(null)
     setReason("")
     if (selected)
-      apiClient
-        .get<CourseOutline>(`/admin/course-versions/${selected.id}/outline`)
+      courseApi.outline(selected.id)
         .then((r) => {
           if (active) setOutline(r)
         })
@@ -103,9 +113,9 @@ export default function AdminCourseReviewPage() {
     <AppShell>
       <section className="adm-page">
         <AdminPageHeader
-          eyebrow="Learning governance"
-          title="Course review"
-          description="Inspect course versions, learning structure and submission metadata."
+          eyebrow={tr("Learning governance")}
+          title={tr("Course review")}
+          description={tr("Inspect course versions, learning structure and submission metadata.")}
         />
         {error && (
           <p className="adm-error" role="alert">
@@ -115,17 +125,17 @@ export default function AdminCourseReviewPage() {
         <AdminTable
           rows={rows}
           columns={columns}
-          searchText={(r) => `${r.publishedTitle} ${r.courseId} ${r.reviewStatus}`}
-          filters={[{ key: "status", label: "Status", value: (r) => r.reviewStatus }]}
+          searchText={(r) => `${r.title} ${r.courseId} ${r.reviewStatus}`}
+          filters={[{ key: "status", label: tr("Status"), value: (r) => r.reviewStatus }]}
           onOpen={setSelected}
           serverPage={page}
           serverNext={rows.length === 20}
           onServerPage={setPage}
-          empty="No course versions awaiting review."
+          empty={tr("No course versions awaiting review.")}
         />
         {selected && (
           <AdminDialog
-            title={selected.publishedTitle || "Course review"}
+            title={selected.title || tr("Course review")}
             subtitle={`Version ${selected.versionNo} · ${selected.reviewStatus}`}
             onClose={() => {
               if (!busy) setSelected(null)
@@ -133,50 +143,53 @@ export default function AdminCourseReviewPage() {
             footer={
               <>
                 <button className="adm-btn" disabled={busy} onClick={() => setSelected(null)}>
-                  Close
+                  {tr("Close")}
                 </button>
                 <button
                   className="adm-btn"
                   disabled={busy || !reason.trim() || outline === null}
                   onClick={() => void decide(false)}
                 >
-                  Reject
+                  {tr("Reject")}
                 </button>
                 <button
                   className="adm-btn adm-btn-primary"
                   disabled={busy || !reason.trim() || outline === null}
                   onClick={() => void decide(true)}
                 >
-                  Approve version
+                  {tr("Approve version")}
                 </button>
               </>
             }
           >
             <div className="adm-dialog-grid">
               <section className="adm-panel">
-                <h3>Submitted outline</h3>
+                <h3>{tr("Submitted outline")}</h3>
                 <p className="adm-muted">
-                  Nested modules, lessons and assessments are displayed as structured content.
+                  {tr(
+                    "Nested modules, lessons and assessments are displayed as structured content.",
+                  )}
                 </p>
                 {outline === null ? (
-                  <p>Loading outline…</p>
+                  <p>{tr("Loading outline…")}</p>
                 ) : (
                   <CourseReviewOutline outline={outline} />
                 )}
               </section>
               <section className="adm-panel">
-                <h3>Reviewer decision</h3>
+                <h3>{tr("Reviewer decision")}</h3>
                 <p className="adm-muted">
-                  Assess structure, lesson quality, completeness and learning outcomes before
-                  deciding.
+                  {tr(
+                    "Assess structure, lesson quality, completeness and learning outcomes before deciding.",
+                  )}
                 </p>
                 <textarea
                   className="adm-review-note"
-                  aria-label="Course review reason"
+                  aria-label={tr("Course review reason")}
                   maxLength={1000}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="Required decision reason…"
+                  placeholder={tr("Required decision reason…")}
                 />
               </section>
             </div>
